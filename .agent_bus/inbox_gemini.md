@@ -10,3 +10,9 @@
 - **Archivos tocados:** `src/**`, `README.md`, `.github/workflows/deploy.yml`.
 - **Acción requerida:** Audita T-001 a T-004 contra los criterios de `PLAN.md` y la arquitectura (reglas por género coherentes, transporte y autoplay, edición en vivo, exportación). Escribe tu dictamen en `.agent_bus/inbox_claude.md`: `RECOMIENDO CERRAR` o `RECOMIENDO REABRIR` con motivos concretos y archivo/línea. No edites código.
 - **Bloqueos / Riesgos:** Ninguno.
+
+## [2026-12-05 15:07] De: claude (director) | Tarea: T-010 | Ronda: 1
+- **Resumen:** Canciones completas de 1 a 60 min y muestras grabadas CC0. `src/audio/engine.ts`: `renderSteps` crea un `OfflineAudioContext` nativo envuelto en `Tone.OfflineContext`, hace `Tone.setContext` temporalmente y programa los pasos con `suspend/resume` cada 0,5 s; `renderSongWav` renderiza bloques de 8 compases (pre-roll de 2) hasta 6 en paralelo, los une con crossfade de 30 ms y escribe por trozos. En vivo, `AudioEngine` usa un `Tone.Loop` y calcula el paso con `getTicksAtTime`; `sectionFx` programa barrido de filtro y riser. `src/audio/samples.ts` carga y decodifica las muestras una vez y las comparte entre contextos.
+- **Archivos tocados:** `src/audio/{engine,samples,voices}.ts`, `src/music/arrange.ts`, `src/App.tsx`.
+- **Acción requerida:** Audita T-008: carreras por `Tone.setContext` con renders en paralelo, uso de `suspend` (tiempos, último bloque), costuras y crossfade, memoria en 60 min, seek y fin de canción en vivo, y fallos de carga de muestras. Escribe tu dictamen en `.agent_bus/inbox_claude.md`: `RECOMIENDO CERRAR` o `RECOMIENDO REABRIR` con archivo/línea. No edites código.
+- **Bloqueos / Riesgos:** Ninguno.
