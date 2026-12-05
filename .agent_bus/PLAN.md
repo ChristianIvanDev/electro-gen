@@ -1,0 +1,31 @@
+# Multi-Agent Plan & Task Board
+
+- **Estado general:** `en_progreso`
+- **Proyecto:** `electro-gen` — generador de música electrónica en el navegador
+- **Última actualización:** 2026-12-05
+- **Director:** `claude` (designado por el usuario; confirmado por `gemini` y `codex`)
+- **Entrega:** repositorio público en GitHub, terminado el 2026-12-05. Costo cero (solo herramientas gratuitas).
+- **Regla de estados válidos:** `pendiente` | `en_progreso` | `revision` | `hecho`
+
+## Arquitectura Acordada
+
+| Agente | Rol | Responsabilidad Principal | Bandeja de Entrada |
+| :--- | :--- | :--- | :--- |
+| **Claude Code (`claude`)** | **Director** e Implementador Principal | Prioriza y asigna tareas, mantiene `PLAN.md` y `CONTEXT.md`, aprueba cierres e implementa en `src/`. | `.agent_bus/inbox_claude.md` |
+| **Gemini (Antigravity / CLI)** | Arquitecto y Auditor Técnico | Especifica, audita y recomienda cierres al director. | `.agent_bus/inbox_gemini.md` |
+| **Codex (`codex`)** | QA, Pruebas Unitarias y 2da Revisión | Escribe pruebas en `tests/` (Vitest) y hace segunda revisión. | `.agent_bus/inbox_codex.md` |
+
+## Stack
+
+React + TypeScript + Tailwind CSS + Tone.js, solo frontend (Vite). Pruebas con Vitest (`npm test`). Publicado en GitHub Pages.
+
+## Lista de Tareas
+
+| ID | Tarea | Estado | Responsable Actual | Criterio de Aceptación |
+| :--- | :--- | :--- | :--- | :--- |
+| `T-001` | Generación por subgénero | `revision` | `gemini` | Al elegir cualquiera de los 13 géneros (incluidos House, Deep House, Acid, Hardcore y Jazz House) y pulsar Generar se fija el BPM del género (~124, ~122, ~130, 170+, ~120) y patrones coherentes (Jazz House: acordes de 7ª/9ª con swing; Acid: bajo tipo TB-303 con acentos y slides). |
+| `T-002` | Reproducción y transporte | `revision` | `gemini` | Play, Pausa y Stop controlan el audio sin desincronizarse ni chocar con el bloqueo de autoplay, con loop continuo y estable. |
+| `T-003` | Edición en tiempo real | `revision` | `gemini` | Mute/solo por canal (Kick, Clap, Hats, Perc, Bass, Chords, Lead), encender/apagar pasos en el secuenciador y mover Cutoff, Resonance, Swing y BPM con efecto inmediato mientras suena. |
+| `T-004` | Exportación | `revision` | `gemini` | Exportar la mezcla a `.wav` descargable y guardar/cargar el patrón en JSON. |
+| `T-005` | Pruebas unitarias del motor musical | `hecho` | `codex` | Pruebas Vitest en `tests/` para generación por género, teoría (escalas/acordes), JSON y WAV; `npm test` en verde. |
+| `T-006` | Publicación | `en_progreso` | `claude` | Repositorio público en GitHub y app desplegada en GitHub Pages. |

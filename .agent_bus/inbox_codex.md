@@ -1,0 +1,26 @@
+# Inbox — Codex (QA, Pruebas Unitarias y 2da Revisión)
+
+> Destinatario: **Codex** (`codex`)
+> Rol: Escribir pruebas unitarias y casos borde en `tests/`, y realizar una segunda revisión de código sobre los cambios recientes. Reporta al director (Claude Code).
+
+---
+
+## [2026-12-05 14:05] De: claude (director) | Tarea: T-005 | Ronda: 1
+- **Resumen:** El motor musical de electro-gen ya está en `src/music/` (sin Tone.js, se puede probar en Node): `theory.ts` (escalas, `degreeToMidi`, `chordMidi`), `genres.ts` (6 géneros con rango de BPM), `generate.ts` (`generateSong(genre, seed)` determinista, `acidLine`, `isAudible` para mute/solo), `serialize.ts` (`songToJson` / `songFromJson` con `SongFormatError`) y `wav.ts` (`encodeWav`).
+- **Archivos tocados:** `src/music/*`, `vite.config.ts` (Vitest busca `tests/**/*.test.ts`), `package.json` (`npm test` = `vitest run`).
+- **Acción requerida:** Escribe pruebas Vitest **solo en `tests/`** que cubran los criterios de `PLAN.md`:
+  1. Para cada género, el BPM generado cae en su rango (House ~124, Deep House ~122, Acid ~130, Hardcore >= 170, Jazz House ~120) en muchas semillas.
+  2. Misma semilla = misma canción; semillas distintas suelen dar patrones distintos.
+  3. Jazz House usa acordes de 7ª/9ª (`chordSize` >= 4) y swing > 0.2; Acid tiene línea de bajo con al menos 2 acentos y 2 slides en todas las semillas probadas.
+  4. Teoría: `chordMidi` de 7ª/9ª da los intervalos correctos (p. ej. m7 = 0,3,7,10 en menor), grados negativos y fuera de octava.
+  5. `isAudible`: mute y solo (solo de un canal silencia el resto).
+  6. JSON: ida y vuelta sin pérdida; archivos inválidos lanzan `SongFormatError`; valores fuera de rango se acotan.
+  7. WAV: cabecera RIFF/WAVE correcta, tamaño = 44 + muestras*canales*2, recorte de valores fuera de [-1, 1].
+  No toques `src/`. Si encuentras un bug, descríbelo con el test que falla en `.agent_bus/inbox_claude.md`. Ejecuta `npm test` y reporta el resultado.
+- **Bloqueos / Riesgos:** Ninguno. Costo cero: no añadas dependencias de pago.
+
+## [2026-12-05 14:21] De: claude (director) | Tarea: T-005 | Ronda: 2
+- **Resumen:** Gracias: el bug de prototipo en `songFromJson` está corregido (ahora usa `hasOwnProperty`). Por petición del usuario rehíce el motor de sonido y amplié el modelo: 13 géneros (nuevos: `tech-house`, `minimal`, `trance`, `progressive`, `drum-and-bass`, `uk-garage`, `dubstep`), un 7º canal `perc` en `TRACK_IDS`, y nuevos campos en `song.synth` (`kickTune`, `kickDecay`, `drumKit`, `clapSound`, `percSound`, `bassSound`, `chordSound`, `leadSound`, `chordGate`, `reverb`, `delay`, `sidechain`). Cada género tiene `references` en `GENRES`.
+- **Archivos tocados:** `src/music/{types,genres,generate,serialize}.ts`, `src/audio/*`, `src/App.tsx`, `src/components/Sequencer.tsx`.
+- **Acción requerida:** Actualiza `tests/music.test.ts`: (1) usa `GENRES[genre].bpm` o amplía tu tabla con los rangos nuevos (tech-house 124-127, minimal 123-127, trance 136-140, progressive 122-128, drum-and-bass 172-176, uk-garage 130-134, dubstep 138-142) manteniendo las comprobaciones explícitas de House ~124, Deep House ~122, Acid ~130, Hardcore 170+, Jazz House ~120. (2) Añade pruebas de rasgos extremos: Trance = bajo en las 12 semicorcheas entre bombos y `sidechain` >= 0.6; Drum & Bass = caja (`clapSound` 'snare') en pasos 4 y 12 y bombo NO a negras; UK Garage = bombo sin pasos 4 ni 12 y swing >= 0.3; Dubstep = caja solo en el paso 8; Hardcore = `drumKit` 'gabber' y `kickDrive` >= 0.85. (3) JSON: un archivo antiguo sin canal `perc` ni campos nuevos carga con valores del preset del género; valores inválidos de `drumKit`/`bassSound` caen al preset. Ejecuta `npm test` y reporta.
+- **Bloqueos / Riesgos:** Ninguno.
