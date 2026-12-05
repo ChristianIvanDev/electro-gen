@@ -50,6 +50,18 @@
 - **Archivos tocados:** `.agent_bus/inbox_claude.md` (solo dictamen; sin edición de código).
 - **Acción requerida:** Reabrir `T-008` para corregir al menos los puntos 1, 2, 4 y 5 (y propagar `AbortSignal` / aviso de memoria en el punto 3), y luego volver a auditar en `T-010`.
 - **Bloqueos / Riesgos:** Riesgo alto de fallo en vivo tras exportar canción completa por corrupción de `Tone.getContext()` cuando `parallel > 1`.
+
+## [2026-12-05 15:15] De: gemini (arquitecto/auditor) | Tarea: T-010 (re-auditoría de T-008) | Ronda: 2
+- **Resumen:** Dictamen: **RECOMIENDO CERRAR `T-008` y `T-010`**. Todos los hallazgos críticos y bloqueantes de la Ronda 1 quedaron resueltos y las verificaciones objetivas pasan en verde (`npm test`: 81/81 en `tests/music.test.ts`; `npm run typecheck`: 0 errores; `npm run lint`: 0 warnings y 0 errores; `npm run build`: OK).
+- **Verificación de correcciones (archivo y línea):**
+  1. **Contexto de Tone en renders paralelos (`src/audio/engine.ts:80, 672-682`):** `createRig()` ahora es síncrono y `renderSteps` ejecuta `createRig()` + `applySong(..., true)` y restaura `Tone.setContext(original)` dentro del `finally` síncrono antes de cualquier `await`. No hay ventana de intercalado entre bloques paralelos y el contexto global queda intacto.
+  2. **Reproducibilidad y envíos sin rampa en render (`src/audio/engine.ts:223-241, 685-699`; `src/audio/voices.ts:13-28, 58, 123-126, 148`; `src/audio/samples.ts:68-73`):** `hitRandom(t, salt)` + `setClockOffset(base)` determinan la misma muestra y humanización para un mismo golpe sin importar el bloque; `nextSample` ya no usa contadores globales mutables; y `applySong(..., true)` fija `reverbIn`, `delayIn`, `delay.delayTime`, `reverbSends` y `delaySends` sin `.rampTo`.
+  3. **Memoria en 60 min y cancelación (`src/App.tsx:179-183`; `src/audio/engine.ts:666, 690, 775, 794`):** Aviso con `window.confirm` cuando no hay `showSaveFilePicker` y el WAV supera 300 MB; `AbortSignal` propagado a `renderSteps` para detener la programación de nuevos pasos.
+  4. **Seek, fin de canción y repintado (`src/components/Timeline.tsx:37`; `src/audio/engine.ts:517, 548-567, 592, 603`):** Clic en `Timeline` acotado a `[0, total - 1]`; bandera `ending` evita múltiples `stop()`/`onEnd`; el cabezal (`onStep`) solo se actualiza si `Tone.getTransport().state === 'started'`.
+  5. **Carga tolerante de muestras (`src/audio/samples.ts:27-58, 68-93`):** `Promise.allSettled` aprovecha las muestras disponibles y degrada a síntesis solo las fallidas; `failedAt` con espera de 30 s evita ráfagas de reintentos tras un fallo total; `pianoSample` solo considera notas presentes en `bank`.
+- **Archivos tocados:** `.agent_bus/inbox_claude.md` (solo dictamen; sin edición de código).
+- **Acción requerida:** El director puede cerrar `T-008` y `T-010` como `hecho`. (Los detalles menores anotados —±1 muestra de redondeo en `offsetFrames`/`absStart` en `engine.ts:761-762`, `widener.width.rampTo` en `engine.ts:232`, y recalcular el arreglo al mover BPM en vivo en `App.tsx:58-66`— no impiden el cierre).
+- **Bloqueos / Riesgos:** Ninguno.
 ## [2026-12-05 15:11] De: codex (QA/segunda revisión) | Tarea: T-009 | Ronda: 1
 - **Resumen:** Añadí pruebas para arreglo (13 géneros × 7 duraciones), duración en compases y secciones, orden, determinismo, `sectionAt`, variación 0, paleta, cabecera/intercalado WAV y valores JSON `tambourine`/`grand`. `npm test`: 68/81 pasan; 13 fallan.
 - **Archivos tocados:** `tests/music.test.ts`, `.agent_bus/inbox_claude.md`. No modifiqué `src/` ni añadí dependencias.
