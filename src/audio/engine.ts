@@ -77,7 +77,7 @@ function raw(): Raw {
   return Tone.getContext().rawContext as unknown as Raw
 }
 
-async function createRig(): Promise<Rig> {
+function createRig(): Rig {
   const ctx = raw()
   const nodes: Tone.ToneAudioNode[] = []
   const keep = <T extends Tone.ToneAudioNode>(n: T) => (nodes.push(n), n)
@@ -220,9 +220,14 @@ function applySong(rig: Rig, song: Song, transport: ReturnType<typeof Tone.getTr
     rig.driveKey = driveKey
   }
 
-  rig.reverbIn.gain.rampTo(s.reverb * 0.9, 0.05)
-  rig.delayIn.gain.rampTo(s.delay * 0.8, 0.05)
-  rig.delay.delayTime.rampTo((60 / song.bpm) * 0.75, 0.05) // corchea con puntillo
+  // En un render (immediate) los envíos deben valer lo correcto desde la primera muestra.
+  const set = (p: Tone.Param<'gain'> | Tone.Param<'time'>, v: number) => {
+    if (immediate) p.value = v
+    else p.rampTo(v, 0.05)
+  }
+  set(rig.reverbIn.gain, s.reverb * 0.9)
+  set(rig.delayIn.gain, s.delay * 0.8)
+  set(rig.delay.delayTime, (60 / song.bpm) * 0.75) // corchea con puntillo
   rig.chorus.wet.value = s.chordSound === 'juno' ? 0.65 : s.chordSound === 'rhodes' ? 0.35 : 0.15
   rig.widener.width.rampTo(s.era === 'modern' ? 0.68 : 0.5, 0.05)
 
@@ -231,8 +236,8 @@ function applySong(rig: Rig, song: Song, transport: ReturnType<typeof Tone.getTr
     const level = isAudible(song, id) ? TRACK_TRIM[id] + song.tracks[id].volume : -90
     if (immediate) rig.channels[id].volume.value = level
     else rig.channels[id].volume.rampTo(level, 0.02)
-    rig.reverbSends[id].gain.rampTo(REVERB_SEND[id], 0.05)
-    rig.delaySends[id].gain.rampTo(DELAY_SEND[id], 0.05)
+    set(rig.reverbSends[id].gain, REVERB_SEND[id])
+    set(rig.delaySends[id].gain, DELAY_SEND[id])
   }
 }
 
@@ -508,6 +513,8 @@ export class AudioEngine {
   private playToken = 0
   /** Recalcular filtro y riser en el próximo paso (tras play o seek). */
   private resyncFx = true
+  /** Fin de canción ya programado (evita repetir el stop si entra otro paso). */
+  private ending = false
 
   constructor(song: Song, onStep: (index: number) => void) {
     this.song = song
@@ -519,7 +526,8 @@ export class AudioEngine {
     if (!this.rigPromise) {
       Tone.getContext().lookAhead = 0.08
       // Las grabaciones se cargan antes del primer golpe; si fallan, todo sigue sintetizado.
-      this.rigPromise = loadSamples().then(() => createRig()).then((rig) => {
+      this.rigPromise = loadSamples().then(() => {
+        const rig = createRig()
         this.rig = rig
         applySong(rig, this.song, Tone.getTransport(), true)
         this.loop = new Tone.Loop((time) => this.tick(rig, time), '16n').start(0)
@@ -537,6 +545,8 @@ export class AudioEngine {
     if (this.timeline) {
       frame = songFrame(song, this.timeline, index)
       if (!frame) {
+        if (this.ending) return
+        this.ending = true
         Tone.getDraw().schedule(() => {
           this.stop()
           this.onEnd?.()
@@ -551,7 +561,10 @@ export class AudioEngine {
       this.resyncFx = false
     }
     playStep(rig, song, frame, time)
-    Tone.getDraw().schedule(() => this.onStep(index), time)
+    // Un paso que llega a pintarse después de un stop/pausa no debe mover el cabezal.
+    Tone.getDraw().schedule(() => {
+      if (Tone.getTransport().state === 'started') this.onStep(index)
+    }, time)
   }
 
   /** Cambios en vivo: tempo, filtro y mezcla al instante; los pasos en el siguiente golpe. */
@@ -576,6 +589,7 @@ export class AudioEngine {
     transport.ticks = Math.max(0, Math.round(bar)) * transport.PPQ * 4
     if (this.rig) silenceVoices(this.rig)
     this.resyncFx = true
+    this.ending = false
   }
 
   /** Debe llamarse desde un gesto del usuario (clic) para cumplir la política de autoplay. */
@@ -586,6 +600,7 @@ export class AudioEngine {
     if (token !== this.playToken) return
     const transport = Tone.getTransport()
     this.resyncFx = true
+    this.ending = false
     if (transport.state !== 'started') transport.start('+0.06')
   }
 
@@ -648,28 +663,39 @@ async function renderSteps(
   firstIndex: number,
   endIndex: number,
   play: (rig: Rig, index: number, time: number) => void,
+  signal?: AbortSignal,
 ): Promise<AudioBuffer> {
   await loadSamples()
   // Contexto nativo: el de standardized-audio-context no implementa suspend(tiempo).
   const ctx = new OfflineAudioContext(2, frames, sr)
   const offline = new Tone.OfflineContext(ctx)
+  // El rig se crea de forma síncrona y el contexto global se restaura enseguida, sin ningún
+  // await en medio: así los renders en paralelo nunca dejan a Tone apuntando a un contexto offline.
   const original = Tone.getContext()
+  let rig: Rig
   Tone.setContext(offline)
   try {
-    // createRig no espera nada: se crea entero en este contexto aunque haya renders en paralelo.
-    const rigPromise = createRig()
-    const transport = Tone.getTransport()
-    const rig = await rigPromise
-    applySong(rig, song, transport, true)
+    rig = createRig()
+    applySong(rig, song, Tone.getTransport(), true)
+  } finally {
+    Tone.setContext(original)
+  }
+  // Tiempo absoluto del bloque en la canción: la aleatoriedad de las voces depende de él,
+  // así un golpe suena idéntico en los dos bloques que se funden.
+  const base = stepTime(song, firstIndex, 0)
+  try {
     const WINDOW = 0.5
     let next = firstIndex
     const scheduleUntil = (t: number) => {
+      if (signal?.aborted) return
+      V.setClockOffset(base)
       while (next < endIndex) {
         const time = stepTime(song, next, firstIndex)
         if (time >= t) break
         play(rig, next, Math.max(0, time))
         next++
       }
+      V.setClockOffset(0)
     }
     scheduleUntil(WINDOW * 2)
     const duration = frames / sr
@@ -682,7 +708,6 @@ async function renderSteps(
     }
     return await ctx.startRendering()
   } finally {
-    Tone.setContext(original)
     offline.dispose()
   }
 }
@@ -747,7 +772,7 @@ export async function renderSongWav(song: Song, arr: Arrangement, opts: SongRend
         first = false
       }
       playStep(rig, song, frame, time)
-    })
+    }, opts.signal)
     return { ch: [buf.getChannelData(0), buf.getChannelData(1)], localStart: absStart - offsetFrames, localEnd: absEnd - offsetFrames, last, b1 }
   }
 

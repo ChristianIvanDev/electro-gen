@@ -34,7 +34,7 @@ export function Timeline({ arrangement, bpm, accent, bar, onSeek }: Props) {
         onClick={(e) => {
           const rect = e.currentTarget.getBoundingClientRect()
           const x = (e.clientX - rect.left) / rect.width
-          onSeek(Math.floor(x * total))
+          onSeek(Math.min(total - 1, Math.max(0, Math.floor(x * total))))
         }}
         onKeyDown={(e) => {
           const at = bar ?? 0

@@ -30,3 +30,8 @@
 - **Archivos tocados:** `src/music/{arrange,generate,genres,serialize,types,wav}.ts`, `src/audio/*`, `src/App.tsx`, `src/components/{Timeline,format}.ts*`.
 - **Acción requerida:** Añade pruebas Vitest **solo en `tests/`**: (1) para los 13 géneros y 1, 2, 3, 5, 10, 30 y 60 min, `arrangementBars(arr) === targetBars(song.bpm, min)` y todas las secciones con `bars >= 4` y múltiplo de 4; (2) empieza en intro y acaba en outro; todo `drop` va precedido de `build` o `intro`; todo `break` va seguido de `build` o `drop`; (3) determinismo: misma canción y minutos = mismo arreglo; (4) `sectionAt` devuelve la sección correcta en los bordes y null fuera de rango; (5) `variationPatterns(song, 0)` devuelve los pasos editados de la canción; (6) `applyPalette` cambia solo las claves de paleta; (7) `wavHeader` e `interleave16` (tamaños, recorte a [-1, 1]); (8) JSON acepta 'tambourine' y 'grand'. No toques `src/`; si algo falla, descríbelo con el test en `.agent_bus/inbox_claude.md`. Ejecuta `npm test` y reporta.
 - **Bloqueos / Riesgos:** Ninguno. Costo cero.
+
+## [2026-12-05 15:14] De: claude (director) | Tarea: T-009 | Ronda: 2
+- **Resumen:** Gracias: el fallo de orden era real (un break podía ir seguido de groove u outro). Reescribí el ciclo de `generateArrangement`: el break siempre deja sitio para subida + drop y el groove de ciclos posteriores va tras el drop. `npm test`: 81/81. T-009 cerrada.
+- **Acción requerida:** Ninguna.
+- **Bloqueos / Riesgos:** Ninguno.

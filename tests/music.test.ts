@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { GENRES, GENRE_IDS } from '../src/music/genres'
-import { generateSong, isAudible } from '../src/music/generate'
+import { arrangementBars, generateArrangement, sectionAt, sectionStarts, targetBars, variationPatterns } from '../src/music/arrange'
+import { applyPalette, generateSong, isAudible } from '../src/music/generate'
 import { songFromJson, songToJson, SongFormatError } from '../src/music/serialize'
 import { chordIntervals, chordMidi, degreeToMidi } from '../src/music/theory'
-import { TRACK_IDS, type GenreId } from '../src/music/types'
-import { encodeWav } from '../src/music/wav'
+import { TRACK_IDS, type GenreId, type Synth } from '../src/music/types'
+import { encodeWav, interleave16, wavHeader } from '../src/music/wav'
 
 const BPM_RANGES: Record<GenreId, [number, number]> = {
   house: [123, 126],
@@ -267,5 +268,126 @@ describe('encodeWav', () => {
 
     expect(view.getInt16(44, true)).toBe(-32_768)
     expect(view.getInt16(46, true)).toBe(32_767)
+  })
+})
+
+describe('generateArrangement', () => {
+  const durations = [1, 2, 3, 5, 10, 30, 60]
+
+  it.each(GENRE_IDS)('%s reaches the target bars for 1–60 minute requests', (genre) => {
+    for (const minutes of durations) {
+      const song = generateSong(genre, 30_000 + minutes)
+      const arrangement = generateArrangement(song, minutes)
+      const expectedBars = targetBars(song.bpm, minutes)
+
+      expect(arrangement.minutes, `${genre}, ${minutes} min`).toBe(minutes)
+      expect(arrangementBars(arrangement), `${genre}, ${minutes} min`).toBe(expectedBars)
+      for (const section of arrangement.sections) {
+        expect(section.bars, `${genre}, ${minutes} min, ${section.kind}`).toBeGreaterThanOrEqual(4)
+        expect(section.bars % 4, `${genre}, ${minutes} min, ${section.kind}`).toBe(0)
+      }
+    }
+  })
+
+  it.each(GENRE_IDS)('%s starts and ends correctly and keeps transition order', (genre) => {
+    for (const minutes of durations) {
+      const arrangement = generateArrangement(generateSong(genre, 40_000 + minutes), minutes)
+      const kinds = arrangement.sections.map((section) => section.kind)
+
+      expect(kinds[0], `${genre}, ${minutes} min`).toBe('intro')
+      expect(kinds.at(-1), `${genre}, ${minutes} min`).toBe('outro')
+      kinds.forEach((kind, index) => {
+        if (kind === 'drop') {
+          expect(['build', 'intro'], `${genre}, ${minutes} min drop at ${index}`).toContain(kinds[index - 1])
+        }
+        if (kind === 'break') {
+          expect(['build', 'drop'], `${genre}, ${minutes} min break at ${index}`).toContain(kinds[index + 1])
+        }
+      })
+    }
+  })
+
+  it('is deterministic for the same song and requested duration', () => {
+    const song = generateSong('progressive', 8812)
+    expect(generateArrangement(song, 30)).toEqual(generateArrangement(song, 30))
+  })
+
+  it('looks up sections correctly at their start, end, and outside the arrangement', () => {
+    const arrangement = generateArrangement(generateSong('techno', 91), 10)
+    const starts = sectionStarts(arrangement)
+    const totalBars = arrangementBars(arrangement)
+
+    for (const [index, position] of starts.entries()) {
+      expect(sectionAt(starts, position.startBar)).toEqual(position)
+      expect(sectionAt(starts, position.startBar + position.section.bars - 1)).toEqual(position)
+      const next = starts[index + 1]
+      if (next) expect(sectionAt(starts, next.startBar)).toEqual(next)
+    }
+    expect(sectionAt(starts, -1)).toBeNull()
+    expect(sectionAt(starts, totalBars)).toBeNull()
+    expect(sectionAt([], 0)).toBeNull()
+  })
+
+  it('variation zero preserves every user-edited track step', () => {
+    const song = generateSong('house', 92)
+    song.tracks.kick.steps[1] = { on: true, accent: true, slide: false, degree: 7 }
+    song.tracks.perc.steps[15] = { on: true, accent: false, slide: false, degree: 2 }
+
+    const patterns = variationPatterns(song, 0)
+    for (const id of TRACK_IDS) {
+      expect(patterns[id], id).toEqual(song.tracks[id].steps)
+    }
+  })
+})
+
+describe('applyPalette', () => {
+  it('changes palette keys only and leaves the input song untouched', () => {
+    const song = generateSong('house', 1337)
+    const before = structuredClone(song)
+    const classic = applyPalette(song, 'classic')
+    const paletteKeys: (keyof Synth)[] = [
+      'era', 'drumKit', 'clapSound', 'percSound', 'bassSound', 'chordSound', 'leadSound', 'chordGate',
+    ]
+
+    expect(song).toEqual(before)
+    expect(classic).not.toBe(song)
+    expect(classic.tracks).toEqual(before.tracks)
+    expect(classic.synth.era).toBe('classic')
+    for (const key of paletteKeys) {
+      expect(classic.synth[key], key).toEqual(GENRES.house.classic[key])
+    }
+    for (const key of Object.keys(before.synth) as (keyof Synth)[]) {
+      if (!paletteKeys.includes(key)) expect(classic.synth[key], key).toEqual(before.synth[key])
+    }
+  })
+})
+
+describe('streaming WAV helpers', () => {
+  it('creates a 44-byte PCM header with the requested frame and channel sizes', () => {
+    const header = wavHeader(3, 2, 44_100)
+    const view = new DataView(header)
+    const text = (start: number, length: number) =>
+      String.fromCharCode(...new Uint8Array(header, start, length))
+
+    expect(header.byteLength).toBe(44)
+    expect(text(0, 4)).toBe('RIFF')
+    expect(view.getUint32(4, true)).toBe(36 + 3 * 2 * 2)
+    expect(text(8, 4)).toBe('WAVE')
+    expect(text(12, 4)).toBe('fmt ')
+    expect(view.getUint16(20, true)).toBe(1)
+    expect(view.getUint16(22, true)).toBe(2)
+    expect(view.getUint32(24, true)).toBe(44_100)
+    expect(view.getUint32(28, true)).toBe(44_100 * 4)
+    expect(view.getUint16(32, true)).toBe(4)
+    expect(text(36, 4)).toBe('data')
+    expect(view.getUint32(40, true)).toBe(3 * 2 * 2)
+  })
+
+  it('interleaves channels frame by frame and clips PCM samples to [-1, 1]', () => {
+    const left = new Float32Array([-2, -0.5, 2])
+    const right = new Float32Array([2, 0.5, -2])
+
+    expect(Array.from(interleave16([left, right]))).toEqual([-32_768, 32_767, -16_384, 16_383, 32_767, -32_768])
+    expect(Array.from(interleave16([left, right], 1, 3))).toEqual([-16_384, 16_383, 32_767, -32_768])
   })
 })

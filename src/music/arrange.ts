@@ -125,25 +125,34 @@ export function generateArrangement(song: Song, minutes: number): Arrangement {
   const outro = total >= 128 ? 16 : 8
   add('intro', total >= 128 ? 16 : 8)
   let cycle = 0
-  // Ciclos subida → drop → break mientras quepan antes del outro.
+  const minBuild = Math.min(...shape.build)
+  const minDrop = Math.min(...shape.drop)
+  // Ciclos (groove) → subida → drop → (groove) → break mientras quepan antes del outro.
+  // Un break siempre deja sitio para la subida y el drop que lo siguen.
   while (true) {
     const used = sections.reduce((n, s) => n + s.bars, 0)
     const left = total - used - outro
-    const build = r.pick(shape.build)
-    const brk = r.pick(shape.brk)
-    // El drop más largo del género que quepa; si ninguno cabe, lo que quede (mínimo 8).
-    const fits = shape.drop.filter((d) => build + d <= left)
-    const drop = fits.length ? r.pick(fits) : left - build
-    if (drop < 8 || (cycle > 0 && !fits.length)) break
-    if (cycle > 0 && left >= build + drop + brk + shape.groove[0] && r.chance(0.45)) {
-      add('groove', r.pick(shape.groove), { variation: cycle * 2 + 1 })
-    } else if (cycle === 0 && left >= build + drop + brk + 32 && r.chance(0.7)) {
-      add('groove', r.pick(shape.groove))
+    if (cycle === 0 && left >= minBuild + minDrop + 48 && r.chance(0.7)) add('groove', r.pick(shape.groove))
+    const room = total - sections.reduce((n, s) => n + s.bars, 0) - outro
+    const builds = shape.build.filter((b) => b + minDrop <= room)
+    if (!builds.length) {
+      if (cycle === 0 && room >= 16) {
+        // Canción corta: subida y drop con lo que quede.
+        add('build', 8, { fill: true, sweep: 'up' })
+        add('drop', room - 8)
+      }
+      break
     }
+    const build = r.pick(builds)
+    const drops = shape.drop.filter((d) => build + d <= room)
     add('build', build, { fill: true, sweep: 'up', variation: cycle > 0 ? cycle * 2 : 0 })
-    add('drop', drop, { variation: cycle === 0 ? 0 : cycle * 2, fill: r.chance(0.3) })
-    const after = total - sections.reduce((n, s) => n + s.bars, 0) - outro
-    if (after >= brk + Math.min(...shape.build) + Math.min(...shape.drop)) {
+    add('drop', r.pick(drops), { variation: cycle === 0 ? 0 : cycle * 2, fill: r.chance(0.3) })
+    const after = () => total - sections.reduce((n, s) => n + s.bars, 0) - outro
+    const brk = r.pick(shape.brk)
+    if (cycle > 0 && after() >= shape.groove[0] + brk + minBuild + minDrop && r.chance(0.4)) {
+      add('groove', shape.groove[0], { variation: cycle * 2 + 1 })
+    }
+    if (after() >= brk + minBuild + minDrop) {
       add('break', brk, { progression: r.chance(0.55) ? altProgression() : base, sweep: 'up', variation: cycle * 2 + 1 })
     }
     cycle++

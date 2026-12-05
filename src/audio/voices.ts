@@ -10,6 +10,23 @@ export type Ctx = BaseAudioContext
 
 const MIN = 0.0001
 
+let clockOffset = 0
+/** Desplazamiento (s) del contexto actual dentro de la canción (bloques del render offline). */
+export function setClockOffset(seconds: number) {
+  clockOffset = seconds
+}
+
+/**
+ * Aleatorio reproducible en [0, 1) según el momento del golpe en la canción: el mismo golpe
+ * renderizado en dos bloques distintos elige la misma muestra y la misma humanización.
+ */
+export function hitRandom(t: number, salt: number): number {
+  let h = (Math.round((t + clockOffset) * 2000) * 2654435761 + salt * 40503) >>> 0
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296
+}
+
 export function createNoiseBuffer(ctx: Ctx): AudioBuffer {
   const len = Math.floor(ctx.sampleRate * 2)
   const buf = ctx.createBuffer(1, len, ctx.sampleRate)
@@ -38,7 +55,7 @@ export function driveCurve(amount: number): Float32Array<ArrayBuffer> {
 function noise(ctx: Ctx, buffer: AudioBuffer, t: number, dur: number) {
   const src = ctx.createBufferSource()
   src.buffer = buffer
-  src.start(t, Math.random() * 1.5)
+  src.start(t, hitRandom(t, 1) * 1.5)
   src.stop(t + dur)
   return src
 }
@@ -103,10 +120,10 @@ interface SampleOpts {
 function playBuffer(ctx: Ctx, out: AudioNode, buffer: AudioBuffer, t: number, vel: number, o: SampleOpts = {}): GainNode {
   const src = ctx.createBufferSource()
   src.buffer = buffer
-  const jitter = o.humanize ? 1 + (Math.random() - 0.5) * 0.04 : 1
+  const jitter = o.humanize ? 1 + (hitRandom(t, 2) - 0.5) * 0.04 : 1
   src.playbackRate.value = (o.rate ?? 1) * jitter
   const g = ctx.createGain()
-  const level = vel * (o.humanize ? 0.92 + Math.random() * 0.16 : 1)
+  const level = vel * (o.humanize ? 0.92 + hitRandom(t, 3) * 0.16 : 1)
   g.gain.setValueAtTime(level, t)
   let node: AudioNode = src
   if (o.highpass) {
@@ -128,7 +145,7 @@ function playBuffer(ctx: Ctx, out: AudioNode, buffer: AudioBuffer, t: number, ve
 
 /** Golpe grabado del grupo (round robin). false si las muestras no están cargadas. */
 export function sampleHit(ctx: Ctx, out: AudioNode, group: SampleGroup, t: number, vel: number, o: SampleOpts = {}): GainNode | null {
-  const buffer = nextSample(group)
+  const buffer = nextSample(group, hitRandom(t, 4 + group.length))
   return buffer ? playBuffer(ctx, out, buffer, t, vel, { humanize: true, ...o }) : null
 }
 

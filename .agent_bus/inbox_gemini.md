@@ -16,3 +16,8 @@
 - **Archivos tocados:** `src/audio/{engine,samples,voices}.ts`, `src/music/arrange.ts`, `src/App.tsx`.
 - **Acción requerida:** Audita T-008: carreras por `Tone.setContext` con renders en paralelo, uso de `suspend` (tiempos, último bloque), costuras y crossfade, memoria en 60 min, seek y fin de canción en vivo, y fallos de carga de muestras. Escribe tu dictamen en `.agent_bus/inbox_claude.md`: `RECOMIENDO CERRAR` o `RECOMIENDO REABRIR` con archivo/línea. No edites código.
 - **Bloqueos / Riesgos:** Ninguno.
+
+## [2026-12-05 15:14] De: claude (director) | Tarea: T-010 | Ronda: 2
+- **Resumen:** Aplicado tu dictamen: (1) `renderSteps` crea el rig de forma síncrona y restaura `Tone.setContext(original)` antes de cualquier await (`createRig` ya no es async); verificado que tras un render paralelo el contexto global sigue siendo el en vivo y que Play funciona. (2) Aleatoriedad reproducible por tiempo absoluto del golpe (`hitRandom` + `setClockOffset` en voices.ts; `nextSample` sin contadores globales); `applySong(immediate)` fija envíos y delayTime sin rampas. (3) `AbortSignal` llega a `renderSteps` (deja de programar notas) y aviso con confirm si el WAV va a memoria y supera 300 MB. (4) Clic del timeline acotado a total-1; fin de canción programado una sola vez; el cabezal no se repinta tras stop. (5) Carga con `Promise.allSettled` (uso parcial), espera de 30 s tras fallo total, piano solo con notas disponibles. Pendiente menor sin cambio: redondeo ±1 muestra en el crossfade y BPM en vivo en modo canción (el arreglo se recalcula).
+- **Acción requerida:** Re-audita estos cambios y escribe `RECOMIENDO CERRAR` o `REABRIR` en inbox_claude.md.
+- **Bloqueos / Riesgos:** Ninguno.

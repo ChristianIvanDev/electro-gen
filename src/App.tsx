@@ -176,6 +176,11 @@ export default function App() {
         writable = null
       }
     }
+    if (!writable && songRenderFrames(song, arrangement) * 4 > 300e6) {
+      const mb = Math.round((songRenderFrames(song, arrangement) * 4) / 1e6)
+      // Sin escritura directa a disco el WAV entero vive en memoria hasta descargarse.
+      if (!window.confirm(`Este navegador no puede escribir directo al disco: el WAV (${mb} MB) se armará en memoria antes de descargarse. ¿Continuar?`)) return
+    }
     const parts: BlobPart[] = []
     const controller = new AbortController()
     abortRef.current = controller
