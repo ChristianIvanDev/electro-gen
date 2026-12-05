@@ -1,8 +1,10 @@
 import * as Tone from 'tone'
+import { arrangementBars, fillSteps, sectionAt, sectionStarts, variationPatterns, type Arrangement, type Section, type SectionPosition } from '../music/arrange'
 import { isAudible } from '../music/generate'
 import { chordMidi, degreeToMidi, midiToFreq } from '../music/theory'
-import { BARS, STEPS, TRACK_IDS, type Song, type Synth, type TrackId } from '../music/types'
-import { encodeWav } from '../music/wav'
+import { BARS, STEPS, TRACK_IDS, type Song, type Step, type Synth, type TrackId } from '../music/types'
+import { encodeWav, interleave16, wavHeader } from '../music/wav'
+import { loadSamples } from './samples'
 import * as V from './voices'
 
 /** Cuánto manda cada canal a la reverb y al delay (multiplicado por el envío global). */
@@ -31,6 +33,11 @@ interface Rig {
   /** Ganancia que "bombea" con el bombo (sidechain). */
   duck: Tone.Gain
   widener: Tone.StereoWidener
+  /** Filtro paso bajo de bajo y sintes para las subidas y salidas del arreglo. */
+  sweep: Tone.Filter
+  /** Bus de efectos de transición (riser), con su envío a la reverb. */
+  fxIn: GainNode
+  riser: { src: AudioBufferSourceNode; gain: GainNode } | null
   kickShaper: WaveShaperNode
   bass: V.MonoVoice | null
   lead: V.MonoVoice | null
@@ -39,6 +46,31 @@ interface Rig {
   held: { bass: boolean; lead: boolean }
   driveKey: string
   nodes: Tone.ToneAudioNode[]
+}
+
+const SWEEP_OPEN = 20000
+
+/** Reverb de sala: ruido estéreo con caída exponencial que se oscurece con el tiempo. */
+function impulseResponse(ctx: Raw, decay: number, preDelay: number): AudioBuffer {
+  const sr = ctx.sampleRate
+  const len = Math.floor(sr * (decay + preDelay + 0.2))
+  const buf = ctx.createBuffer(2, len, sr)
+  for (let c = 0; c < 2; c++) {
+    const data = buf.getChannelData(c)
+    let seed = c ? 987654 : 123457
+    let lp = 0
+    const start = Math.floor(preDelay * sr)
+    for (let i = start; i < len; i++) {
+      seed = (seed * 16807) % 2147483647
+      const white = (seed / 2147483647) * 2 - 1
+      const t = (i - start) / sr
+      // El filtro se cierra con el tiempo: la cola pierde brillo como una sala real.
+      const k = 0.85 * Math.exp(-t * 1.2) + 0.08
+      lp += k * (white - lp)
+      data[i] = lp * Math.exp((-6.9 * t) / decay)
+    }
+  }
+  return buf
 }
 
 function raw(): Raw {
@@ -68,9 +100,11 @@ async function createRig(): Promise<Rig> {
   const duck = keep(new Tone.Gain(1))
   const widener = keep(new Tone.StereoWidener(0.6))
   duck.chain(widener, master)
+  const sweep = keep(new Tone.Filter({ type: 'lowpass', frequency: SWEEP_OPEN, Q: 0.9, rolloff: -24 }))
+  sweep.connect(duck)
 
-  const reverb = keep(new Tone.Reverb({ decay: 3.2, preDelay: 0.02, wet: 1 }))
-  await reverb.ready
+  // Respuesta de impulso fija (misma en vivo y en cada bloque del render): sin saltos entre bloques.
+  const reverb = keep(new Tone.Convolver(impulseResponse(ctx, 3.2, 0.02)))
   const reverbIn = keep(new Tone.Gain(0.3))
   const reverbHp = keep(new Tone.Filter({ type: 'highpass', frequency: 280 }))
   reverbIn.chain(reverb, reverbHp, master)
@@ -91,7 +125,7 @@ async function createRig(): Promise<Rig> {
   for (const id of TRACK_IDS) {
     const ch = keep(new Tone.Channel({ volume: TRACK_TRIM[id] }))
     // Bajo y sintes pasan por el sidechain; la batería va directa.
-    ch.connect(id === 'bass' || id === 'chords' || id === 'lead' ? duck : master)
+    ch.connect(id === 'bass' || id === 'chords' || id === 'lead' ? sweep : master)
     const rs = keep(new Tone.Gain(0))
     const ds = keep(new Tone.Gain(0))
     ch.connect(rs)
@@ -114,6 +148,14 @@ async function createRig(): Promise<Rig> {
   kickShaper.oversample = '4x'
   kickShaper.connect(inputs.kick)
 
+  const fxIn = ctx.createGain()
+  fxIn.gain.value = 0.5
+  Tone.connect(fxIn, master)
+  const fxSend = ctx.createGain()
+  fxSend.gain.value = 0.6
+  fxIn.connect(fxSend)
+  Tone.connect(fxSend, reverbIn)
+
   return {
     ctx,
     noise: V.createNoiseBuffer(ctx),
@@ -127,6 +169,9 @@ async function createRig(): Promise<Rig> {
     chorus,
     duck,
     widener,
+    sweep,
+    fxIn,
+    riser: null,
     kickShaper,
     bass: null,
     lead: null,
@@ -191,18 +236,106 @@ function applySong(rig: Rig, song: Song, transport: ReturnType<typeof Tone.getTr
   }
 }
 
-/** Dispara los sonidos de un paso. `index` va de 0 a BARS*STEPS-1. */
-function playStep(rig: Rig, song: Song, index: number, time: number) {
+
+/** Lo que suena en un paso: patrones, capas activas y acorde (modo bucle o sección del arreglo). */
+interface Frame {
+  step: number
+  patterns: Record<TrackId, Step[]>
+  /** Canales que suenan; null = todos (modo bucle). */
+  layers: Set<TrackId> | null
+  chordDegree: number
+  /** Sustituye la caja: redoble de subida con su velocidad. */
+  roll: { steps: Step[]; vel: number } | null
+  /** Sin bombo (último compás antes del drop). */
+  kickCut: boolean
+  /** Sección y avance (en compases) para los efectos de transición. */
+  pos: SectionPosition | null
+  barInSection: number
+  /** Primer paso de una sección. */
+  sectionStart: boolean
+}
+
+interface Timeline {
+  arr: Arrangement
+  starts: SectionPosition[]
+  totalSteps: number
+}
+
+function makeTimeline(arr: Arrangement): Timeline {
+  return { arr, starts: sectionStarts(arr), totalSteps: arrangementBars(arr) * STEPS }
+}
+
+function trackSteps(song: Song): Record<TrackId, Step[]> {
+  return Object.fromEntries(TRACK_IDS.map((id) => [id, song.tracks[id].steps])) as Record<TrackId, Step[]>
+}
+
+function loopFrame(song: Song, index: number): Frame {
   const bar = Math.floor(index / STEPS) % BARS
+  return {
+    step: index % STEPS,
+    patterns: trackSteps(song),
+    layers: null,
+    chordDegree: song.progression[bar] ?? 0,
+    roll: null,
+    kickCut: false,
+    pos: null,
+    barInSection: 0,
+    sectionStart: false,
+  }
+}
+
+const QUARTERS = [0, 4, 8, 12]
+
+function songFrame(song: Song, tl: Timeline, index: number): Frame | null {
+  if (index < 0 || index >= tl.totalSteps) return null
+  const bar = Math.floor(index / STEPS)
   const step = index % STEPS
-  const t = song.tracks
+  const pos = sectionAt(tl.starts, bar)
+  if (!pos) return null
+  const sec = pos.section
+  const barIn = bar - pos.startBar
+  const progress = (barIn + step / STEPS) / sec.bars
+  const last = barIn === sec.bars - 1
+  const next = tl.starts[pos.index + 1]?.section
+  const layers = new Set(sec.layers)
+  // Entradas escalonadas: la caja se suma a mitad de la intro; el lead, a mitad del break.
+  if (sec.kind === 'intro' && progress >= 0.5) layers.add('clap')
+  if (sec.kind === 'break' && progress < 0.5) layers.delete('lead')
+
+  let roll: Frame['roll'] = null
+  if (sec.kind === 'build') {
+    // Redoble que se acelera: negras, corcheas y semicorcheas, cada vez más fuerte.
+    const density = progress < 0.5 ? 4 : progress < 0.75 ? 2 : 1
+    const steps = fillSteps().map((s, i) => ({ ...s, on: i % density === 0, accent: QUARTERS.includes(i) }))
+    roll = { steps, vel: 0.45 + 0.55 * progress }
+  } else if (sec.fill && last && step >= 8) {
+    roll = { steps: fillSteps(), vel: 0.6 + (step - 8) * 0.05 }
+  }
+
+  return {
+    step,
+    patterns: variationPatterns(song, sec.variation),
+    layers,
+    chordDegree: sec.progression[barIn % BARS] ?? 0,
+    roll,
+    kickCut: last && sec.kind === 'build' && (next?.kind === 'drop' || next === undefined),
+    pos,
+    barInSection: barIn + step / STEPS,
+    sectionStart: barIn === 0 && step === 0,
+  }
+}
+
+const has = (frame: Frame, id: TrackId) => !frame.layers || frame.layers.has(id)
+
+/** Dispara los sonidos de un paso. */
+function playStep(rig: Rig, song: Song, frame: Frame, time: number) {
+  const { step, patterns } = frame
   const s = song.synth
   const ctx = rig.ctx
   const sixteenth = 60 / song.bpm / 4
-  const chordDegree = song.progression[bar] ?? 0
 
-  const k = t.kick.steps[step]
-  if (k.on) {
+  const k = patterns.kick[step]
+  if (k.on && has(frame, 'kick') && !frame.kickCut) {
     V.kick(ctx, rig.kickShaper, rig.noise, time, k.accent ? 1 : 0.88, { kit: s.drumKit, tune: s.kickTune, decay: s.kickDecay })
     if (s.sidechain > 0 && isAudible(song, 'kick')) {
       // Bombeo: baja el volumen de bajo y sintes al golpe y vuelve en ~media negra.
@@ -214,11 +347,16 @@ function playStep(rig: Rig, song: Song, index: number, time: number) {
     }
   }
 
-  const c = t.clap.steps[step]
-  if (c.on) V.clap(ctx, rig.inputs.clap, rig.noise, time, c.accent ? 1 : 0.78, s.drumKit, s.clapSound)
+  if (frame.roll) {
+    const r = frame.roll.steps[step]
+    if (r.on) V.clap(ctx, rig.inputs.clap, rig.noise, time, frame.roll.vel * (r.accent ? 1 : 0.8), s.drumKit, s.clapSound === 'clap' ? 'snare' : s.clapSound)
+  } else if (has(frame, 'clap')) {
+    const c = patterns.clap[step]
+    if (c.on) V.clap(ctx, rig.inputs.clap, rig.noise, time, c.accent ? 1 : 0.78, s.drumKit, s.clapSound)
+  }
 
-  const h = t.hats.steps[step]
-  if (h.on) {
+  const h = patterns.hats[step]
+  if (h.on && has(frame, 'hats')) {
     if (rig.openHat) {
       // Choke: un hat nuevo corta al abierto, como en una caja de ritmos.
       rig.openHat.gain.cancelScheduledValues(time)
@@ -231,35 +369,37 @@ function playStep(rig: Rig, song: Song, index: number, time: number) {
     if (open) rig.openHat = g
   }
 
-  const p = t.perc.steps[step]
-  if (p.on) {
+  const p = patterns.perc[step]
+  if (p.on && has(frame, 'perc')) {
     const side = s.era === 'modern' ? (step % 2 ? 0.4 : -0.3) : 0
-    V.percussion(ctx, rig.inputs.perc, rig.noise, time, p.accent ? 1 : 0.7, s.percSound, p.degree, side)
+    V.percussion(ctx, rig.inputs.perc, rig.noise, time, p.accent ? 1 : 0.7, s.percSound, p.degree, side, s.era === 'modern')
   }
 
-  monoStep(rig, 'bass', song, step, chordDegree, time, sixteenth)
-  monoStep(rig, 'lead', song, step, chordDegree, time, sixteenth)
+  monoStep(rig, 'bass', song, frame, time, sixteenth)
+  monoStep(rig, 'lead', song, frame, time, sixteenth)
 
-  const ch = t.chords.steps[step]
-  if (ch.on) {
-    const notes = chordMidi(song.root + OCTAVE.chords, song.scale, chordDegree + ch.degree, song.chordSize)
-    V.chord(ctx, rig.inputs.chords, rig.noise, time, notes.map(midiToFreq), sixteenth * s.chordGate, ch.accent ? 0.9 : 0.72, s.chordSound, s.cutoff, s.resonance)
+  const ch = patterns.chords[step]
+  if (ch.on && has(frame, 'chords')) {
+    const notes = chordMidi(song.root + OCTAVE.chords, song.scale, frame.chordDegree + ch.degree, song.chordSize)
+    // En el break los acordes se alargan a pad para dar aire.
+    const gate = frame.pos?.section.kind === 'break' ? Math.max(s.chordGate, 8) : s.chordGate
+    V.chord(ctx, rig.inputs.chords, rig.noise, time, notes.map(midiToFreq), sixteenth * gate, ch.accent ? 0.9 : 0.72, s.chordSound, s.cutoff, s.resonance)
   }
 }
 
 /** Bajo y lead monofónicos con slides: un paso ligado mantiene la nota y desliza a la siguiente. */
-function monoStep(rig: Rig, id: 'bass' | 'lead', song: Song, step: number, chordDegree: number, time: number, sixteenth: number) {
+function monoStep(rig: Rig, id: 'bass' | 'lead', song: Song, frame: Frame, time: number, sixteenth: number) {
   const voice = rig[id]
   if (!voice) return
-  const st = song.tracks[id].steps[step]
-  if (!st.on) {
+  const st = frame.patterns[id][frame.step]
+  if (!st.on || !has(frame, id)) {
     if (rig.held[id]) {
       voice.noteOff(time)
       rig.held[id] = false
     }
     return
   }
-  const freq = midiToFreq(degreeToMidi(song.root + OCTAVE[id], song.scale, chordDegree + st.degree))
+  const freq = midiToFreq(degreeToMidi(song.root + OCTAVE[id], song.scale, frame.chordDegree + st.degree))
   voice.noteOn(time, freq, st.accent ? 0.95 : 0.72, st.accent, rig.held[id])
   if (st.slide) {
     rig.held[id] = true
@@ -269,38 +409,105 @@ function monoStep(rig: Rig, id: 'bass' | 'lead', song: Song, step: number, chord
   }
 }
 
+const SWEEP = { up: [350, 18000], down: [18000, 450], breakUp: [700, 18000] } as const
+
+/** Interpolación exponencial entre dos frecuencias. */
+const expLerp = (a: number, b: number, p: number) => a * Math.pow(b / a, Math.min(1, Math.max(0, p)))
+
+function stopRiser(rig: Rig, time: number) {
+  if (!rig.riser) return
+  const { src, gain } = rig.riser
+  gain.gain.cancelScheduledValues(time)
+  gain.gain.setTargetAtTime(0, time, 0.05)
+  try {
+    src.stop(time + 0.4)
+  } catch {
+    // ya parado
+  }
+  rig.riser = null
+}
+
+/**
+ * Efectos de transición de la sección: barrido del filtro y riser de ruido. Sirve tanto al
+ * empezar la sección como al entrar a media sección (seek o bloque de render).
+ */
+function sectionFx(rig: Rig, song: Song, frame: Frame, time: number) {
+  const f = rig.sweep.frequency
+  f.cancelScheduledValues(time)
+  stopRiser(rig, time)
+  const pos = frame.pos
+  if (!pos) {
+    f.setValueAtTime(SWEEP_OPEN, time)
+    return
+  }
+  const sec = pos.section
+  const barSeconds = (60 / song.bpm) * 4
+  const p = frame.barInSection / sec.bars
+  const remaining = Math.max(0.05, (sec.bars - frame.barInSection) * barSeconds)
+  const range = sec.sweep === 'up' ? (sec.kind === 'break' ? SWEEP.breakUp : SWEEP.up) : sec.sweep === 'down' ? SWEEP.down : null
+  if (!range) {
+    f.setValueAtTime(SWEEP_OPEN, time)
+  } else {
+    f.setValueAtTime(expLerp(range[0], range[1], p), time)
+    f.exponentialRampToValueAtTime(range[1], time + remaining)
+  }
+
+  if (sec.kind === 'build') {
+    // Riser: ruido filtrado que sube de tono y volumen hasta el drop.
+    const ctx = rig.ctx
+    const src = ctx.createBufferSource()
+    src.buffer = rig.noise
+    src.loop = true
+    const bp = ctx.createBiquadFilter()
+    bp.type = 'bandpass'
+    bp.Q.value = 2.5
+    bp.frequency.setValueAtTime(expLerp(300, 9000, p), time)
+    bp.frequency.exponentialRampToValueAtTime(9000, time + remaining)
+    const gain = ctx.createGain()
+    gain.gain.setValueAtTime(expLerp(0.01, 0.5, p), time)
+    gain.gain.exponentialRampToValueAtTime(0.5, time + remaining)
+    gain.gain.setTargetAtTime(0, time + remaining, 0.03)
+    src.connect(bp).connect(gain).connect(rig.fxIn)
+    src.start(time)
+    src.stop(time + remaining + 0.3)
+    rig.riser = { src, gain }
+  }
+
+  // Golpe de platillo al entrar en un drop tras una subida.
+  if (frame.sectionStart && (sec.kind === 'drop' || sec.kind === 'groove') && pos.index > 0) {
+    if (!V.crash(rig.ctx, rig.inputs.hats, time, 1)) V.hat(rig.ctx, rig.inputs.hats, rig.noise, time, 1, song.synth.drumKit, true, 0)
+  }
+}
+
 function silenceVoices(rig: Rig) {
   const now = rig.ctx.currentTime
   rig.bass?.silence(now)
   rig.lead?.silence(now)
   rig.held = { bass: false, lead: false }
+  stopRiser(rig, now)
 }
 
-function createSequence(rig: Rig, getSong: () => Song, onStep?: (index: number) => void) {
-  const indices = Array.from({ length: BARS * STEPS }, (_, i) => i)
-  const seq = new Tone.Sequence(
-    (time, index) => {
-      playStep(rig, getSong(), index, time)
-      if (onStep) Tone.getDraw().schedule(() => onStep(index), time)
-    },
-    indices,
-    '16n',
-  )
-  seq.loop = true
-  return seq
+/** Paso global (semicorchea) del transporte en `time`, tolerante al swing. */
+function stepAt(transport: ReturnType<typeof Tone.getTransport>, time: number): number {
+  return Math.floor(transport.getTicksAtTime(time) / (transport.PPQ / 4) + 0.3)
 }
 
 export type TransportState = 'stopped' | 'playing' | 'paused'
 
-/** Motor en vivo: un único rig y una secuencia que lee siempre el estado más reciente. */
+/** Motor en vivo: un único rig y un bucle que lee siempre el estado más reciente. */
 export class AudioEngine {
   private rig: Rig | null = null
   private rigPromise: Promise<Rig> | null = null
-  private seq: Tone.Sequence | null = null
+  private loop: Tone.Loop | null = null
   private song: Song
+  private timeline: Timeline | null = null
   private onStep: (index: number) => void
+  /** Se llama al terminar la canción completa. */
+  private onEnd: (() => void) | null = null
   /** Sube con cada stop/pausa: un play que aún esperaba al motor no arranca después. */
   private playToken = 0
+  /** Recalcular filtro y riser en el próximo paso (tras play o seek). */
+  private resyncFx = true
 
   constructor(song: Song, onStep: (index: number) => void) {
     this.song = song
@@ -311,21 +518,64 @@ export class AudioEngine {
     if (this.rig) return this.rig
     if (!this.rigPromise) {
       Tone.getContext().lookAhead = 0.08
-      this.rigPromise = createRig().then((rig) => {
+      // Las grabaciones se cargan antes del primer golpe; si fallan, todo sigue sintetizado.
+      this.rigPromise = loadSamples().then(() => createRig()).then((rig) => {
         this.rig = rig
         applySong(rig, this.song, Tone.getTransport(), true)
-        this.seq = createSequence(rig, () => this.song, this.onStep)
-        this.seq.start(0)
+        this.loop = new Tone.Loop((time) => this.tick(rig, time), '16n').start(0)
         return rig
       })
     }
     return this.rigPromise
   }
 
+  private tick(rig: Rig, time: number) {
+    const transport = Tone.getTransport()
+    const index = stepAt(transport, time)
+    const song = this.song
+    let frame: Frame | null
+    if (this.timeline) {
+      frame = songFrame(song, this.timeline, index)
+      if (!frame) {
+        Tone.getDraw().schedule(() => {
+          this.stop()
+          this.onEnd?.()
+        }, time)
+        return
+      }
+    } else {
+      frame = loopFrame(song, index)
+    }
+    if (this.resyncFx || frame.sectionStart) {
+      sectionFx(rig, song, frame, time)
+      this.resyncFx = false
+    }
+    playStep(rig, song, frame, time)
+    Tone.getDraw().schedule(() => this.onStep(index), time)
+  }
+
   /** Cambios en vivo: tempo, filtro y mezcla al instante; los pasos en el siguiente golpe. */
   update(song: Song) {
     this.song = song
     if (this.rig) applySong(this.rig, song, Tone.getTransport())
+  }
+
+  setOnEnd(fn: (() => void) | null) {
+    this.onEnd = fn
+  }
+
+  /** Activa el modo canción completa (arreglo) o vuelve al bucle (null). */
+  setArrangement(arr: Arrangement | null) {
+    this.timeline = arr ? makeTimeline(arr) : null
+    this.resyncFx = true
+  }
+
+  /** Salta a un compás de la canción (o del bucle). */
+  seek(bar: number) {
+    const transport = Tone.getTransport()
+    transport.ticks = Math.max(0, Math.round(bar)) * transport.PPQ * 4
+    if (this.rig) silenceVoices(this.rig)
+    this.resyncFx = true
   }
 
   /** Debe llamarse desde un gesto del usuario (clic) para cumplir la política de autoplay. */
@@ -335,6 +585,7 @@ export class AudioEngine {
     await this.ensure()
     if (token !== this.playToken) return
     const transport = Tone.getTransport()
+    this.resyncFx = true
     if (transport.state !== 'started') transport.start('+0.06')
   }
 
@@ -351,17 +602,18 @@ export class AudioEngine {
     transport.stop()
     transport.position = 0
     if (this.rig) silenceVoices(this.rig)
+    this.resyncFx = true
   }
 
   dispose() {
     this.stop()
-    this.seq?.dispose()
+    this.loop?.dispose()
     this.rig?.bass?.dispose()
     this.rig?.lead?.dispose()
     this.rig?.nodes.forEach((n) => n.dispose())
     this.rig = null
     this.rigPromise = null
-    this.seq = null
+    this.loop = null
   }
 }
 
@@ -374,17 +626,164 @@ export async function renderWav(song: Song, loops = 2): Promise<Blob> {
 
 export async function renderBuffer(song: Song, loops = 2): Promise<AudioBuffer> {
   const secondsPerBar = (60 / song.bpm) * 4
-  const duration = secondsPerBar * BARS * loops + 2.5
-  const result = await Tone.Offline(async () => {
-    const transport = Tone.getTransport()
-    const rig = await createRig()
-    applySong(rig, song, transport, true)
-    const seq = createSequence(rig, () => song)
-    seq.loop = loops
-    seq.start(0)
-    transport.start(0)
-  }, duration, 2)
-  const audio = result.get()
-  if (!audio) throw new Error('No se pudo renderizar el audio.')
-  return audio
+  const sr = RENDER_SR
+  const frames = Math.round((secondsPerBar * BARS * loops + 2.5) * sr)
+  return renderSteps(song, frames, sr, 0, BARS * STEPS * loops, (rig, index, time) => playStep(rig, song, loopFrame(song, index), time))
 }
+
+/** Momento (s) del paso `index` contando desde `first`, con el mismo swing que el transporte de Tone. */
+function stepTime(song: Song, index: number, first: number): number {
+  const sixteenth = 60 / song.bpm / 4
+  return (index - first) * sixteenth + (index % 2 === 1 ? song.swing * sixteenth * (2 / 3) : 0)
+}
+
+/**
+ * Render offline programando los pasos poco a poco (suspend/resume) en lugar de crear todas
+ * las notas antes de empezar: con miles de nodos vivos el render se vuelve cuadrático.
+ */
+async function renderSteps(
+  song: Song,
+  frames: number,
+  sr: number,
+  firstIndex: number,
+  endIndex: number,
+  play: (rig: Rig, index: number, time: number) => void,
+): Promise<AudioBuffer> {
+  await loadSamples()
+  // Contexto nativo: el de standardized-audio-context no implementa suspend(tiempo).
+  const ctx = new OfflineAudioContext(2, frames, sr)
+  const offline = new Tone.OfflineContext(ctx)
+  const original = Tone.getContext()
+  Tone.setContext(offline)
+  try {
+    // createRig no espera nada: se crea entero en este contexto aunque haya renders en paralelo.
+    const rigPromise = createRig()
+    const transport = Tone.getTransport()
+    const rig = await rigPromise
+    applySong(rig, song, transport, true)
+    const WINDOW = 0.5
+    let next = firstIndex
+    const scheduleUntil = (t: number) => {
+      while (next < endIndex) {
+        const time = stepTime(song, next, firstIndex)
+        if (time >= t) break
+        play(rig, next, Math.max(0, time))
+        next++
+      }
+    }
+    scheduleUntil(WINDOW * 2)
+    const duration = frames / sr
+    for (let t = WINDOW; t < duration - WINDOW; t += WINDOW) {
+      const at = t
+      void ctx.suspend(at).then(() => {
+        scheduleUntil(at + WINDOW * 2)
+        void ctx.resume()
+      })
+    }
+    return await ctx.startRendering()
+  } finally {
+    Tone.setContext(original)
+    offline.dispose()
+  }
+}
+
+export interface SongRenderOptions {
+  /** Recibe cada trozo del WAV en orden (cabecera primero). */
+  write: (chunk: ArrayBuffer | Int16Array<ArrayBuffer>) => void | Promise<void>
+  onProgress?: (fraction: number) => void
+  signal?: AbortSignal
+  sampleRate?: number
+}
+
+const RENDER_SR = 44100
+const CHUNK_BARS = 8
+const PREROLL_BARS = 2
+const TAIL_SECONDS = 3
+const XFADE_SECONDS = 0.03
+
+/** Duración en muestras del WAV de una canción completa (incluye la cola de reverb). */
+export function songRenderFrames(song: Song, arr: Arrangement, sampleRate = RENDER_SR): number {
+  const seconds = (arrangementBars(arr) * 4 * 60) / song.bpm
+  return Math.round((seconds + TAIL_SECONDS) * sampleRate)
+}
+
+/**
+ * Renderiza la canción completa por bloques de compases para no agotar la memoria
+ * (una hora son ~600 MB de WAV). Cada bloque arranca un poco antes (pre-roll) para que
+ * reverb, delay y bajo lleguen "calientes", y los bordes se funden con un crossfade corto.
+ */
+export async function renderSongWav(song: Song, arr: Arrangement, opts: SongRenderOptions): Promise<void> {
+  const sr = opts.sampleRate ?? RENDER_SR
+  const tl = makeTimeline(arr)
+  const totalBars = arrangementBars(arr)
+  const barSec = (60 / song.bpm) * 4
+  const totalFrames = songRenderFrames(song, arr, sr)
+  const xf = Math.round(XFADE_SECONDS * sr)
+  await opts.write(wavHeader(totalFrames, 2, sr))
+
+  interface Chunk {
+    ch: Float32Array[]
+    localStart: number
+    localEnd: number
+    last: boolean
+    b1: number
+  }
+
+  const renderChunk = async (b0: number): Promise<Chunk> => {
+    const b1 = Math.min(totalBars, b0 + CHUNK_BARS)
+    const last = b1 === totalBars
+    const rs = Math.max(0, b0 - PREROLL_BARS)
+    const offsetFrames = Math.round(rs * barSec * sr)
+    const absStart = Math.round(b0 * barSec * sr)
+    const absEnd = last ? totalFrames : Math.round(b1 * barSec * sr)
+    const renderFrames = absEnd - offsetFrames + (last ? 0 : xf)
+    let first = true
+    // Se toca un compás más allá del bloque para que el crossfade tenga material real.
+    const buf = await renderSteps(song, renderFrames, sr, rs * STEPS, Math.min(tl.totalSteps, (b1 + 1) * STEPS), (rig, index, time) => {
+      const frame = songFrame(song, tl, index)
+      if (!frame) return
+      if (first || frame.sectionStart) {
+        sectionFx(rig, song, frame, time)
+        first = false
+      }
+      playStep(rig, song, frame, time)
+    })
+    return { ch: [buf.getChannelData(0), buf.getChannelData(1)], localStart: absStart - offsetFrames, localEnd: absEnd - offsetFrames, last, b1 }
+  }
+
+  // Varios bloques a la vez: cada contexto offline renderiza en su propio hilo de audio.
+  const starts: number[] = []
+  for (let b0 = 0; b0 < totalBars; b0 += CHUNK_BARS) starts.push(b0)
+  const parallel = Math.max(1, Math.min(6, Math.floor((navigator.hardwareConcurrency || 2) / 2)))
+  const pending = new Map<number, Promise<Chunk>>()
+  let launched = 0
+  const launch = () => {
+    while (launched < starts.length && pending.size < parallel) {
+      const i = launched++
+      pending.set(i, renderChunk(starts[i]))
+    }
+  }
+
+  let carry: Float32Array[] | null = null
+  for (let i = 0; i < starts.length; i++) {
+    if (opts.signal?.aborted) throw new DOMException('Render cancelado', 'AbortError')
+    launch()
+    const { ch, localStart, localEnd, last, b1 } = await pending.get(i)!
+    pending.delete(i)
+    launch()
+    if (carry) {
+      // Funde el final del bloque anterior con el principio de este.
+      for (let c = 0; c < 2; c++) {
+        for (let k = 0; k < xf && localStart + k < ch[c].length; k++) {
+          const w = k / xf
+          ch[c][localStart + k] = carry[c][k] * (1 - w) + ch[c][localStart + k] * w
+        }
+      }
+    }
+    await opts.write(interleave16(ch, localStart, localEnd))
+    carry = last ? null : ch.map((d) => d.slice(localEnd, localEnd + xf))
+    opts.onProgress?.(b1 / totalBars)
+  }
+}
+
+export type { Section }

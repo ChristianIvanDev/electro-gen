@@ -4,6 +4,7 @@
  * Todo funciona igual en un AudioContext en vivo y en un OfflineAudioContext.
  */
 import type { BassSound, ChordSound, ClapSound, DrumKit, LeadSound, PercSound } from '../music/types'
+import { nextSample, pianoSample, sampleAt, type SampleGroup } from './samples'
 
 export type Ctx = BaseAudioContext
 
@@ -88,6 +89,54 @@ function pan(ctx: Ctx, value: number) {
   return p
 }
 
+interface SampleOpts {
+  rate?: number
+  side?: number
+  /** Corta la muestra con un fundido a partir de este tiempo (s). */
+  length?: number
+  highpass?: number
+  /** Microvariación humana de volumen y afinación. */
+  humanize?: boolean
+}
+
+/** Reproduce una grabación con volumen, afinación, paneo y corte opcionales. Devuelve su VCA. */
+function playBuffer(ctx: Ctx, out: AudioNode, buffer: AudioBuffer, t: number, vel: number, o: SampleOpts = {}): GainNode {
+  const src = ctx.createBufferSource()
+  src.buffer = buffer
+  const jitter = o.humanize ? 1 + (Math.random() - 0.5) * 0.04 : 1
+  src.playbackRate.value = (o.rate ?? 1) * jitter
+  const g = ctx.createGain()
+  const level = vel * (o.humanize ? 0.92 + Math.random() * 0.16 : 1)
+  g.gain.setValueAtTime(level, t)
+  let node: AudioNode = src
+  if (o.highpass) {
+    const hp = filter(ctx, 'highpass', o.highpass)
+    node.connect(hp)
+    node = hp
+  }
+  node.connect(g)
+  const dest = o.side ? pan(ctx, o.side) : null
+  if (dest) g.connect(dest).connect(out)
+  else g.connect(out)
+  const natural = buffer.duration / src.playbackRate.value
+  const end = o.length !== undefined ? Math.min(natural, o.length) : natural
+  if (o.length !== undefined && o.length < natural) g.gain.setTargetAtTime(MIN, t + o.length, 0.03)
+  src.start(t)
+  src.stop(t + end + 0.2)
+  return g
+}
+
+/** Golpe grabado del grupo (round robin). false si las muestras no están cargadas. */
+export function sampleHit(ctx: Ctx, out: AudioNode, group: SampleGroup, t: number, vel: number, o: SampleOpts = {}): GainNode | null {
+  const buffer = nextSample(group)
+  return buffer ? playBuffer(ctx, out, buffer, t, vel, { humanize: true, ...o }) : null
+}
+
+/** Platillo de transición (grabado). */
+export function crash(ctx: Ctx, out: AudioNode, t: number, vel: number): boolean {
+  return sampleHit(ctx, out, 'crash', t, vel * 0.55, { highpass: 300, side: 0.15 }) !== null
+}
+
 /**
  * Bombo moderno por capas: sub limpio con caída larga + "knock" de cuerpo +
  * transitorio brillante. Es como se construyen los bombos de producción actual.
@@ -162,9 +211,20 @@ export function kick(ctx: Ctx, out: AudioNode, noiseBuf: AudioBuffer, t: number,
 }
 
 export function clap(ctx: Ctx, out: AudioNode, noiseBuf: AudioBuffer, t: number, vel: number, kit: DrumKit, sound: ClapSound) {
-  if (sound === 'snare') return snare(ctx, out, noiseBuf, t, vel, kit)
+  if (sound === 'snare') {
+    // Caja moderna: grabación real con un poco de la caja electrónica debajo para el golpe.
+    if (kit === 'modern' && sampleHit(ctx, out, 'snare', t, vel * 0.95, { highpass: 120 })) return snare(ctx, out, noiseBuf, t, vel * 0.35, kit)
+    return snare(ctx, out, noiseBuf, t, vel, kit)
+  }
   if (sound === 'rim') return rim(ctx, out, t, vel)
-  if (kit === 'modern') return clapModern(ctx, out, noiseBuf, t, vel)
+  if (kit === 'modern') {
+    // Palmas reales en estéreo (dos tomas) + la capa sintética para anchura.
+    if (sampleHit(ctx, out, 'clap', t, vel * 0.8, { side: -0.2, highpass: 250 })) {
+      sampleHit(ctx, out, 'clap', t + 0.006, vel * 0.6, { side: 0.25, highpass: 250 })
+      return clapModern(ctx, out, noiseBuf, t, vel * 0.35)
+    }
+    return clapModern(ctx, out, noiseBuf, t, vel)
+  }
   const tail = kit === '808' ? 0.32 : kit === '707' ? 0.16 : 0.22
   const n = noise(ctx, noiseBuf, t, tail + 0.1)
   const bp = filter(ctx, 'bandpass', kit === '808' ? 1000 : 1200, 1.1)
@@ -249,6 +309,9 @@ const HAT_FREQS = [205.3, 304.4, 369.6, 522.7, 540, 800]
 /** Hats metálicos estilo 808 (seis cuadradas desafinadas) con ruido extra para el 909. */
 export function hat(ctx: Ctx, out: AudioNode, noiseBuf: AudioBuffer, t: number, vel: number, kit: DrumKit, open: boolean, side = 0): GainNode {
   if (kit === 'modern') {
+    // Hi-hat real: cerrado corto o abierto con su cola natural (el motor lo corta si entra otro).
+    const real = sampleHit(ctx, out, open ? 'hatOpen' : 'hatClosed', t, vel * (open ? 0.5 : 0.6), { side, highpass: 2500, length: open ? 0.9 : 0.18 })
+    if (real) return real
     // Hats modernos: ruido nítido con un toque metálico, abiertos en estéreo.
     const decay = open ? 0.38 : 0.045
     const n = noise(ctx, noiseBuf, t, decay + 0.05)
@@ -285,10 +348,36 @@ export function hat(ctx: Ctx, out: AudioNode, noiseBuf: AudioBuffer, t: number, 
   return g
 }
 
-export function percussion(ctx: Ctx, dest: AudioNode, noiseBuf: AudioBuffer, t: number, vel: number, sound: PercSound, variant: number, side = 0) {
+export function percussion(ctx: Ctx, dest: AudioNode, noiseBuf: AudioBuffer, t: number, vel: number, sound: PercSound, variant: number, side = 0, real = false) {
+  if (real) {
+    // Percusión grabada: shaker, congas (grave/media/aguda), cowbell y pandereta reales.
+    const v = ((variant % 3) + 3) % 3
+    const hit =
+      sound === 'shaker'
+        ? sampleHit(ctx, dest, 'shaker', t, vel * 0.55, { side, highpass: 1500 })
+        : sound === 'conga'
+          ? (() => {
+              const b = sampleAt('conga', v)
+              return b ? playBuffer(ctx, dest, b, t, vel * 0.75, { side, humanize: true, highpass: 80 }) : null
+            })()
+          : sound === 'cowbell'
+            ? sampleHit(ctx, dest, 'cowbell', t, vel * 0.4, { side, length: 0.3 })
+            : sound === 'tambourine'
+              ? sampleHit(ctx, dest, 'tambourine', t, vel * 0.45, { side, highpass: 900, length: 0.45 })
+              : null
+    if (hit) return
+  }
   const out = side ? pan(ctx, side) : dest
   if (side) out.connect(dest)
   switch (sound) {
+    case 'tambourine': {
+      const n = noise(ctx, noiseBuf, t, 0.25)
+      const hp = filter(ctx, 'highpass', 7000)
+      const g = vca(ctx)
+      perc(g.gain, t, vel * 0.5, 0.002, 0.16)
+      n.connect(hp).connect(g).connect(out)
+      return
+    }
     case 'shaker': {
       const n = noise(ctx, noiseBuf, t, 0.12)
       const bp = filter(ctx, 'bandpass', 6500, 1.2)
@@ -740,6 +829,30 @@ export function chord(
       perc(ng.gain, t, vel * 0.08, 0.0005, 0.006)
       n.connect(filter(ctx, 'bandpass', 3000)).connect(ng).connect(out)
       return
+    }
+    case 'grand': {
+      // Piano de cola real (Kawai, CC0): cada nota es la muestra más cercana afinada.
+      let played = false
+      for (const fr of freqs) {
+        const midi = Math.round(69 + 12 * Math.log2(fr / 440))
+        const s = pianoSample(midi)
+        if (!s) break
+        played = true
+        const src = ctx.createBufferSource()
+        src.buffer = s.buffer
+        src.playbackRate.value = s.rate
+        // Más fuerte = más brillante, como un piano de verdad.
+        const tone = filter(ctx, 'lowpass', 1800 + vel * 9000, 0.5)
+        const g = ctx.createGain()
+        g.gain.setValueAtTime(perNote * 1.25, t)
+        g.gain.setTargetAtTime(MIN, Math.max(end, t + 0.12), 0.18)
+        src.connect(tone).connect(g).connect(out)
+        src.start(t)
+        src.stop(Math.min(t + s.buffer.duration / s.rate, Math.max(end, t + 0.12) + 1.2))
+      }
+      if (played) return
+      // Sin muestras: piano FM.
+      return chord(ctx, out, noiseBuf, t, freqs, dur, vel, 'piano', cutoff, resonance)
     }
     case 'piano': {
       // Piano house estilo M1: FM brillante con caída rápida.

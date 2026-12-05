@@ -61,7 +61,7 @@ export const GENRES: Record<GenreId, GenreInfo> = {
     ],
     roots: [45, 46, 48, 43],
     classic: { ...base, bassSound: 'organ', chordSound: 'piano', leadSound: 'pluck', chordGate: 1.5, sidechain: 0.4, kickTune: 52, kickDecay: 0.42 },
-    synth: { ...{ ...base, bassSound: 'organ', chordSound: 'piano', leadSound: 'pluck', chordGate: 1.5, sidechain: 0.4, kickTune: 52, kickDecay: 0.42 }, era: 'modern', drumKit: 'modern', bassSound: 'fm', chordSound: 'vocal', leadSound: 'pluck', chordGate: 1.25, sidechain: 0.5 },
+    synth: { ...{ ...base, bassSound: 'organ', chordSound: 'piano', leadSound: 'pluck', chordGate: 1.5, sidechain: 0.4, kickTune: 52, kickDecay: 0.42 }, era: 'modern', drumKit: 'modern', bassSound: 'fm', chordSound: 'grand', leadSound: 'pluck', chordGate: 1.25, sidechain: 0.5 },
     color: '#fbbf24',
   },
   'deep-house': {
@@ -228,7 +228,7 @@ export const GENRES: Record<GenreId, GenreInfo> = {
     ],
     roots: [48, 46, 45, 43],
     classic: { ...base, cutoff: 2400, resonance: 1.2, drumKit: '808', bassSound: 'sub', chordSound: 'rhodes', leadSound: 'bell', chordGate: 3, reverb: 0.35, delay: 0.18, sidechain: 0.12, kickTune: 50, kickDecay: 0.45, percSound: 'conga' },
-    synth: { ...{ ...base, cutoff: 2400, resonance: 1.2, drumKit: '808', bassSound: 'sub', chordSound: 'rhodes', leadSound: 'bell', chordGate: 3, reverb: 0.35, delay: 0.18, sidechain: 0.12, kickTune: 50, kickDecay: 0.45, percSound: 'conga' }, era: 'modern', drumKit: 'modern' },
+    synth: { ...{ ...base, cutoff: 2400, resonance: 1.2, drumKit: '808', bassSound: 'sub', chordSound: 'rhodes', leadSound: 'bell', chordGate: 3, reverb: 0.35, delay: 0.18, sidechain: 0.12, kickTune: 50, kickDecay: 0.45, percSound: 'conga' }, era: 'modern', drumKit: 'modern', chordSound: 'grand' },
     color: '#a78bfa',
   },
   'drum-and-bass': {
@@ -264,7 +264,7 @@ export const GENRES: Record<GenreId, GenreInfo> = {
     ],
     roots: [45, 46, 43],
     classic: { ...base, cutoff: 1900, resonance: 2, bassSound: 'organ', chordSound: 'organ', leadSound: 'pluck', chordGate: 0.75, reverb: 0.3, delay: 0.2, sidechain: 0.3, kickTune: 52, kickDecay: 0.32, percSound: 'rim' },
-    synth: { ...{ ...base, cutoff: 1900, resonance: 2, bassSound: 'organ', chordSound: 'organ', leadSound: 'pluck', chordGate: 0.75, reverb: 0.3, delay: 0.2, sidechain: 0.3, kickTune: 52, kickDecay: 0.32, percSound: 'rim' }, era: 'modern', drumKit: 'modern', chordSound: 'vocal' },
+    synth: { ...{ ...base, cutoff: 1900, resonance: 2, bassSound: 'organ', chordSound: 'organ', leadSound: 'pluck', chordGate: 0.75, reverb: 0.3, delay: 0.2, sidechain: 0.3, kickTune: 52, kickDecay: 0.32, percSound: 'rim' }, era: 'modern', drumKit: 'modern', chordSound: 'vocal', percSound: 'tambourine' },
     color: '#34d399',
   },
   dubstep: {

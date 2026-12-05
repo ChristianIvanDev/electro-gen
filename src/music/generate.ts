@@ -36,7 +36,7 @@ const ALL = Array.from({ length: STEPS }, (_, i) => i)
 /** Semicorcheas que no caen en el bombo (bajo rodante de trance/tech house). */
 const BETWEEN_KICKS = ALL.filter((i) => i % 4 !== 0)
 
-type Patterns = Record<TrackId, Step[]>
+export type Patterns = Record<TrackId, Step[]>
 
 /** Hats: abiertos en `open`, cerrados con densidad `density` (pares más probables). */
 function hats(r: Rng, density: number, open: number[] = OFFBEATS): Step[] {
@@ -257,6 +257,11 @@ const BUILDERS: Record<GenreId, (r: Rng) => Patterns> = {
     chords: hits([0], 0),
     lead: emptySteps(),
   }),
+}
+
+/** Patrones de un género con un generador dado (usado para las variaciones del arreglo). */
+export function buildPatterns(genre: GenreId, r: Rng): Patterns {
+  return BUILDERS[genre](r)
 }
 
 /** Genera una canción completa para el género. La misma semilla da siempre el mismo resultado. */

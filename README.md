@@ -8,8 +8,10 @@ Generador de música electrónica que funciona entero en el navegador. Eliges un
 
 - **13 estilos con sus rasgos llevados al extremo:** House, Deep House, Tech House, Acid, Techno, Minimal, Trance, Progressive, Hardcore, Jazz House, Drum & Bass, UK Garage y Dubstep. Cada uno fija su BPM, escala, progresión, patrones y sonidos (p. ej. Acid: línea TB-303 con acentos y slides; Jazz House: Rhodes con acordes de 7ª y 9ª y swing; UK Garage: 2-step con shuffle extremo; Dubstep: medio tiempo y wobble).
 - **Sonido sintetizado al estilo de las máquinas clásicas:** bombos, claps y hats modelados a partir de la TR-909, 808 y 707 (y un kit gabber saturado), TB-303 con slides reales, reese, sub, órgano M1, pads tipo Juno, Rhodes FM, piano house, supersaws y hoovers. Con sidechain, reverb, delay y chorus.
+- **Instrumentos grabados:** en la paleta moderna, palmas, hi-hats, shakers, congas, cowbell, pandereta, caja, platillo de transición y un piano de cola Kawai son grabaciones reales (Versilian Community Sample Library, CC0). Ver `public/samples/CREDITS.md`.
+- **Canciones completas de 1 a 60 minutos:** además del bucle de 4 compases, genera un arreglo procedural con intro, groove, subidas (redoble que se acelera, riser y filtro que abre), drops, breaks (otra progresión, pads largos), variaciones en cada vuelta y outro. Mapa de la canción con cabezal y clic para saltar; duración fija o aleatoria.
 - **Edición en tiempo real:** mute/solo y volumen por canal, secuenciador de 16 pasos (acentos, slides, notas con la rueda del ratón, hats abiertos), y controles de BPM, swing, cutoff, resonancia, sidechain, duración de acordes, reverb, delay y bombo.
-- **Exportación:** descarga la mezcla en `.wav` (renderizada offline con el mismo motor) y guarda/carga el patrón en JSON.
+- **Exportación:** descarga la mezcla en `.wav` (renderizada offline con el mismo motor) y guarda/carga el patrón en JSON. Las canciones largas se renderizan por bloques en paralelo (una hora tarda unos minutos) y, en Chrome/Edge, se escriben directo al disco.
 
 Todo el audio se genera con Web Audio API y [Tone.js](https://tonejs.github.io/): no hay samples, servidor ni costes.
 
@@ -27,7 +29,9 @@ Stack: React, TypeScript, Tailwind CSS, Tone.js y Vite. Se despliega solo en Git
 ### Estructura
 
 - `src/music/`: reglas musicales sin dependencias de audio (géneros, escalas y acordes, generador con semilla, JSON y WAV). Se prueba en Node.
-- `src/audio/`: voces sintetizadas (`voices.ts`) y motor de reproducción y render offline (`engine.ts`).
+- `src/music/arrange.ts`: arreglo de canción completa (secciones, capas, variaciones y transiciones).
+- `src/audio/`: voces sintetizadas (`voices.ts`), muestras grabadas (`samples.ts`) y motor de reproducción y render offline por bloques (`engine.ts`).
+- `public/samples/`: grabaciones CC0 recortadas.
 - `src/components/`, `src/App.tsx`: interfaz.
 - `tests/`: pruebas unitarias.
 - `.agent_bus/` y `orchestrator.py`: coordinación del equipo de agentes que construyó el proyecto (Claude Code como director e implementador, Gemini como arquitecto y auditor, Codex como QA).

@@ -107,11 +107,11 @@ function parseSynth(raw: Record<string, unknown>, preset: Synth, bassWave: Synth
     era: oneOf(raw.era, ['modern', 'classic'] as const, preset.era),
     drumKit: oneOf(raw.drumKit, ['modern', '909', '808', '707', 'gabber'] as const, preset.drumKit),
     clapSound: oneOf(raw.clapSound, ['clap', 'snare', 'rim'] as const, preset.clapSound),
-    percSound: oneOf(raw.percSound, ['shaker', 'conga', 'cowbell', 'rim', 'tom'] as const, preset.percSound),
+    percSound: oneOf(raw.percSound, ['shaker', 'conga', 'cowbell', 'rim', 'tom', 'tambourine'] as const, preset.percSound),
     bassSound: oneOf(raw.bassSound, ['fm', 'growl', 'acid303', 'sub', 'reese', 'organ', 'rolling', 'wobble', 'rumble'] as const, preset.bassSound),
     chordSound: oneOf(
       raw.chordSound,
-      ['widepad', 'vocal', 'futurepluck', 'juno', 'rhodes', 'organ', 'piano', 'supersaw', 'dubstab', 'hoover', 'pluck'] as const,
+      ['widepad', 'vocal', 'futurepluck', 'juno', 'rhodes', 'organ', 'piano', 'grand', 'supersaw', 'dubstab', 'hoover', 'pluck'] as const,
       preset.chordSound,
     ),
     leadSound: oneOf(raw.leadSound, ['pluck', 'acid', 'supersaw', 'bell', 'hoover', 'sine'] as const, preset.leadSound),

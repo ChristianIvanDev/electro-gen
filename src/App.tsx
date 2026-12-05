@@ -1,6 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { AudioEngine, renderWav, type TransportState } from './audio/engine'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AudioEngine, renderSongWav, renderWav, songRenderFrames, type TransportState } from './audio/engine'
 import { Sequencer } from './components/Sequencer'
+import { formatTime } from './components/format'
+import { Timeline } from './components/Timeline'
+import { loadSamples } from './audio/samples'
+import { arrangementSeconds, generateArrangement, MAX_MINUTES, MIN_MINUTES } from './music/arrange'
 import { applyPalette, generateSong } from './music/generate'
 import { GENRES, GENRE_IDS } from './music/genres'
 import { progressionNames, SCALE_LABELS } from './music/names'
@@ -18,6 +22,21 @@ function download(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 2000)
 }
 
+type Mode = 'loop' | 'song'
+
+/** Duración aleatoria "de disco": casi siempre entre 3 y 9 minutos, a veces una sesión larga. */
+function randomMinutes(): number {
+  const r = Math.random()
+  if (r < 0.75) return 3 + Math.floor(Math.random() * 7)
+  if (r < 0.93) return 10 + Math.floor(Math.random() * 11)
+  return 30 + Math.floor(Math.random() * 31)
+}
+
+interface SaveFileHandle {
+  createWritable: () => Promise<{ write: (data: BufferSource | Blob) => Promise<void>; close: () => Promise<void>; abort: () => Promise<void> }>
+}
+type SavePicker = (opts: { suggestedName: string; types: { description: string; accept: Record<string, string[]> }[] }) => Promise<SaveFileHandle>
+
 export default function App() {
   const [song, setSong] = useState<Song>(() => generateSong('house', randomSeed()))
   const [selectedGenre, setSelectedGenre] = useState<GenreId>('house')
@@ -25,9 +44,33 @@ export default function App() {
   const [position, setPosition] = useState<number | null>(null)
   const [exporting, setExporting] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
+  const [mode, setMode] = useState<Mode>('loop')
+  const [minutes, setMinutes] = useState(5)
+  const [randomLength, setRandomLength] = useState(false)
+  const [progress, setProgress] = useState<number | null>(null)
   const [engine] = useState(() => new AudioEngine(song, (i) => setPosition(i)))
   const engineRef = useRef<AudioEngine>(engine)
   const fileRef = useRef<HTMLInputElement>(null)
+  const abortRef = useRef<AbortController | null>(null)
+
+  // El arreglo se deriva de la semilla, el tempo y la duración: misma entrada, misma canción.
+  const { genre, seed, bpm, progression } = song
+  const arrangement = useMemo(
+    () => (mode === 'song' ? generateArrangement({ ...song, genre, seed, bpm, progression }, minutes) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mode, minutes, genre, seed, bpm, progression],
+  )
+
+  useEffect(() => {
+    engine.setArrangement(arrangement)
+  }, [engine, arrangement])
+
+  useEffect(() => {
+    engine.setOnEnd(() => {
+      setTransport('stopped')
+      setPosition(null)
+    })
+  }, [engine])
 
   // Cada cambio del estado llega al motor al instante (tempo, filtro, mezcla, pasos).
   useEffect(() => {
@@ -35,6 +78,11 @@ export default function App() {
   }, [song])
 
   useEffect(() => () => engineRef.current?.dispose(), [])
+
+  // Las grabaciones se descargan al abrir la página para que el primer Play sea instantáneo.
+  useEffect(() => {
+    void loadSamples()
+  }, [])
 
   useEffect(() => {
     if (!message) return
@@ -65,6 +113,24 @@ export default function App() {
 
   const generate = () => {
     setSong((s) => generateSong(selectedGenre, randomSeed(), s.synth.era))
+    if (mode === 'song' && randomLength) setMinutes(randomMinutes())
+    // Una canción nueva empieza desde el principio.
+    if (mode === 'song') {
+      engineRef.current?.seek(0)
+      setPosition(null)
+    }
+  }
+
+  const changeMode = (m: Mode) => {
+    if (m === mode) return
+    engineRef.current?.seek(0)
+    setPosition(null)
+    setMode(m)
+  }
+
+  const seek = (bar: number) => {
+    engineRef.current?.seek(bar)
+    setPosition(bar * STEPS)
   }
 
   // Barra espaciadora: play/pausa.
@@ -95,7 +161,50 @@ export default function App() {
   }
   const setSynth = (patch: Partial<Song['synth']>) => setSong((s) => ({ ...s, synth: { ...s.synth, ...patch } }))
 
+  const exportSong = async () => {
+    if (!arrangement) return
+    const name = `electro-gen-${song.genre}-${song.bpm}bpm-${minutes}min.wav`
+    const picker = (window as unknown as { showSaveFilePicker?: SavePicker }).showSaveFilePicker
+    let writable: Awaited<ReturnType<SaveFileHandle['createWritable']>> | null = null
+    if (picker) {
+      try {
+        // Escribe directo al disco: una hora de audio no cabe cómoda en memoria.
+        const handle = await picker({ suggestedName: name, types: [{ description: 'Audio WAV', accept: { 'audio/wav': ['.wav'] } }] })
+        writable = await handle.createWritable()
+      } catch (e) {
+        if ((e as Error).name === 'AbortError') return
+        writable = null
+      }
+    }
+    const parts: BlobPart[] = []
+    const controller = new AbortController()
+    abortRef.current = controller
+    setExporting(true)
+    setProgress(0)
+    try {
+      await renderSongWav(song, arrangement, {
+        signal: controller.signal,
+        onProgress: setProgress,
+        write: async (chunk) => {
+          if (writable) await writable.write(chunk)
+          else parts.push(chunk)
+        },
+      })
+      if (writable) await writable.close()
+      else download(new Blob(parts, { type: 'audio/wav' }), name)
+      setMessage(`Canción exportada: ${formatTime(arrangementSeconds(arrangement, song.bpm))}.`)
+    } catch (e) {
+      await writable?.abort().catch(() => {})
+      setMessage((e as Error).name === 'AbortError' ? 'Exportación cancelada.' : `No se pudo exportar: ${(e as Error).message}`)
+    } finally {
+      abortRef.current = null
+      setExporting(false)
+      setProgress(null)
+    }
+  }
+
   const exportWav = async () => {
+    if (mode === 'song') return exportSong()
     setExporting(true)
     try {
       const blob = await renderWav(song)
@@ -109,23 +218,37 @@ export default function App() {
   }
 
   const saveJson = () => {
-    download(new Blob([songToJson(song)], { type: 'application/json' }), `electro-gen-${song.genre}-${song.seed}.json`)
+    const json = mode === 'song' ? JSON.stringify({ ...JSON.parse(songToJson(song)), arrangement: { minutes } }, null, 2) : songToJson(song)
+    download(new Blob([json], { type: 'application/json' }), `electro-gen-${song.genre}-${song.seed}.json`)
     setMessage('Patrón guardado en JSON.')
   }
 
   const loadJson = async (file: File) => {
     try {
-      const loaded = songFromJson(await file.text())
+      const text = await file.text()
+      const loaded = songFromJson(text)
+      const arr = (JSON.parse(text) as { arrangement?: { minutes?: unknown } }).arrangement
+      const m = typeof arr?.minutes === 'number' && Number.isFinite(arr.minutes) ? Math.round(arr.minutes) : null
+      engineRef.current?.seek(0)
+      setPosition(null)
       setSong(loaded)
       setSelectedGenre(loaded.genre)
+      if (m !== null) {
+        setMinutes(Math.min(MAX_MINUTES, Math.max(MIN_MINUTES, m)))
+        setMode('song')
+      } else {
+        setMode('loop')
+      }
       setMessage(`Cargado: ${GENRES[loaded.genre].name}, ${loaded.bpm} BPM.`)
     } catch (e) {
       setMessage(e instanceof SongFormatError ? e.message : 'No se pudo leer el archivo.')
     }
   }
 
-  const bar = position === null ? null : Math.floor(position / STEPS)
+  const songBar = position === null ? null : position / STEPS
+  const bar = position === null ? null : Math.floor(position / STEPS) % 4
   const step = position === null ? null : position % STEPS
+  const songMB = arrangement ? (songRenderFrames(song, arrangement) * 4) / 1e6 : 0
   const chords = progressionNames(song)
   const cutoffPos = Math.log(song.synth.cutoff / 60) / Math.log(18000 / 60)
 
@@ -215,6 +338,74 @@ export default function App() {
             ))}
           </span>
         </div>
+      </section>
+
+      {/* Estructura: bucle o canción completa */}
+      <section aria-label="Estructura" className="flex flex-col gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Estructura</span>
+          <div role="radiogroup" aria-label="Modo de reproducción" className="flex rounded-xl border border-zinc-800 bg-zinc-950/60 p-1">
+            {(
+              [
+                ['loop', 'Bucle de 4 compases'],
+                ['song', 'Canción completa'],
+              ] as const
+            ).map(([m, label]) => (
+              <button
+                key={m}
+                type="button"
+                role="radio"
+                aria-checked={mode === m}
+                onClick={() => changeMode(m)}
+                className={['rounded-lg px-4 py-1.5 text-sm font-semibold transition-colors duration-150', mode === m ? 'text-zinc-950' : 'text-zinc-400 hover:text-zinc-100'].join(' ')}
+                style={mode === m ? { background: accent } : undefined}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {mode === 'song' && (
+            <>
+              <label className="flex min-w-56 flex-1 items-center gap-3">
+                <span className="text-xs font-semibold uppercase tracking-wider text-zinc-500">Duración</span>
+                <input
+                  type="range"
+                  className="fader flex-1"
+                  min={MIN_MINUTES}
+                  max={MAX_MINUTES}
+                  step={1}
+                  value={minutes}
+                  aria-valuetext={`${minutes} minutos`}
+                  style={{ ['--pct' as string]: `${((minutes - MIN_MINUTES) / (MAX_MINUTES - MIN_MINUTES)) * 100}%` }}
+                  onChange={(e) => setMinutes(Number(e.target.value))}
+                />
+                <span className="w-14 text-right font-mono text-sm text-zinc-100">{minutes} min</span>
+              </label>
+              <div className="flex gap-1">
+                {[3, 5, 7, 15, 30, 60].map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setMinutes(m)}
+                    className="h-8 rounded-lg border border-zinc-700 px-2.5 font-mono text-xs text-zinc-300 hover:bg-zinc-800"
+                    style={minutes === m ? { borderColor: accent, color: accent } : undefined}
+                  >
+                    {m}′
+                  </button>
+                ))}
+              </div>
+              <label className="flex items-center gap-2 text-sm text-zinc-300">
+                <input type="checkbox" checked={randomLength} onChange={(e) => setRandomLength(e.target.checked)} className="h-4 w-4 accent-[var(--accent)]" />
+                Duración aleatoria al generar
+              </label>
+            </>
+          )}
+        </div>
+        {arrangement ? (
+          <Timeline arrangement={arrangement} bpm={song.bpm} accent={accent} bar={songBar} onSeek={seek} />
+        ) : (
+          <p className="text-xs text-zinc-500">El patrón se repite sin fin. Cambia a «Canción completa» para generar intro, subidas, drops, breaks y outro con variaciones, de 1 a 60 minutos.</p>
+        )}
       </section>
 
       {/* Información de la pista */}
@@ -343,8 +534,20 @@ export default function App() {
       <section className="flex flex-wrap items-center gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-3">
         <span className="mr-2 text-xs font-semibold uppercase tracking-widest text-zinc-500">3 · Exportar</span>
         <ActionButton onClick={() => void exportWav()} disabled={exporting}>
-          {exporting ? 'Renderizando…' : 'Descargar .wav'}
+          {exporting
+            ? `Renderizando… ${progress === null ? '' : `${Math.round(progress * 100)}%`}`
+            : mode === 'song'
+              ? `Descargar canción .wav (~${songMB >= 1000 ? `${(songMB / 1000).toFixed(1)} GB` : `${Math.round(songMB)} MB`})`
+              : 'Descargar .wav'}
         </ActionButton>
+        {exporting && progress !== null && (
+          <>
+            <div className="h-2 w-32 overflow-hidden rounded-full bg-zinc-800" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}>
+              <div className="h-full rounded-full transition-[width] duration-200" style={{ width: `${progress * 100}%`, background: accent }} />
+            </div>
+            <ActionButton onClick={() => abortRef.current?.abort()}>Cancelar</ActionButton>
+          </>
+        )}
         <ActionButton onClick={saveJson}>Guardar JSON</ActionButton>
         <ActionButton onClick={() => fileRef.current?.click()}>Cargar JSON</ActionButton>
         <input
@@ -364,7 +567,7 @@ export default function App() {
       </section>
 
       <footer className="pt-2 text-center text-xs text-zinc-600">
-        Todo el sonido se sintetiza en tu navegador con Web Audio y Tone.js. Gratis y de código abierto.
+        Sonido generado en tu navegador con Web Audio y Tone.js, con percusión, palmas, platillos y piano grabados (Versilian Community Sample Library, CC0). Gratis y de código abierto.
       </footer>
     </div>
   )
@@ -388,9 +591,10 @@ const CLAP_OPTIONS: Opt<Song['synth']['clapSound']> = [
 const PERC_OPTIONS: Opt<Song['synth']['percSound']> = [
   ['shaker', 'Shaker'],
   ['conga', 'Congas'],
-  ['cowbell', 'Cowbell 808'],
+  ['cowbell', 'Cowbell'],
   ['rim', 'Rim / clave'],
   ['tom', 'Toms'],
+  ['tambourine', 'Pandereta'],
 ]
 const BASS_OPTIONS: Opt<Song['synth']['bassSound']> = [
   ['fm', 'FM moderno'],
@@ -409,6 +613,7 @@ const CHORD_OPTIONS: Opt<Song['synth']['chordSound']> = [
   ['futurepluck', 'Pluck moderno'],
   ['juno', 'Pad Juno'],
   ['rhodes', 'Rhodes'],
+  ['grand', 'Piano de cola (real)'],
   ['piano', 'Piano house M1'],
   ['organ', 'Órgano'],
   ['supersaw', 'Supersaw'],
