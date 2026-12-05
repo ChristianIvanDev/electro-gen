@@ -51,14 +51,18 @@ export type ScaleId = 'minor' | 'major' | 'dorian' | 'phrygian' | 'mixolydian' |
 export type ChordSize = 3 | 4 | 5
 
 /** Caja de ritmos que inspira la síntesis de la batería. */
-export type DrumKit = '909' | '808' | '707' | 'gabber'
+export type DrumKit = 'modern' | '909' | '808' | '707' | 'gabber'
 export type ClapSound = 'clap' | 'snare' | 'rim'
 export type PercSound = 'shaker' | 'conga' | 'cowbell' | 'rim' | 'tom'
-export type BassSound = 'acid303' | 'sub' | 'reese' | 'organ' | 'rolling' | 'wobble' | 'rumble'
-export type ChordSound = 'juno' | 'rhodes' | 'organ' | 'piano' | 'supersaw' | 'dubstab' | 'hoover' | 'pluck'
+export type BassSound = 'fm' | 'growl' | 'acid303' | 'sub' | 'reese' | 'organ' | 'rolling' | 'wobble' | 'rumble'
+export type ChordSound = 'widepad' | 'vocal' | 'futurepluck' | 'juno' | 'rhodes' | 'organ' | 'piano' | 'supersaw' | 'dubstab' | 'hoover' | 'pluck'
 export type LeadSound = 'pluck' | 'acid' | 'supersaw' | 'bell' | 'hoover' | 'sine'
 
+/** Paleta: moderna (capas, estéreo, procesado) o clásica (máquinas analógicas de los 80/90). */
+export type SoundEra = 'modern' | 'classic'
+
 export interface Synth {
+  era: SoundEra
   /** Frecuencia de corte del filtro de bajo/acordes/lead, en Hz. */
   cutoff: number
   /** Resonancia (Q) del filtro. */

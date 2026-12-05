@@ -23,9 +23,10 @@ React + TypeScript + Tailwind CSS + Tone.js, solo frontend (Vite). Pruebas con V
 
 | ID | Tarea | Estado | Responsable Actual | Criterio de Aceptación |
 | :--- | :--- | :--- | :--- | :--- |
-| `T-001` | Generación por subgénero | `revision` | `gemini` | Al elegir cualquiera de los 13 géneros (incluidos House, Deep House, Acid, Hardcore y Jazz House) y pulsar Generar se fija el BPM del género (~124, ~122, ~130, 170+, ~120) y patrones coherentes (Jazz House: acordes de 7ª/9ª con swing; Acid: bajo tipo TB-303 con acentos y slides). |
-| `T-002` | Reproducción y transporte | `revision` | `gemini` | Play, Pausa y Stop controlan el audio sin desincronizarse ni chocar con el bloqueo de autoplay, con loop continuo y estable. |
-| `T-003` | Edición en tiempo real | `revision` | `gemini` | Mute/solo por canal (Kick, Clap, Hats, Perc, Bass, Chords, Lead), encender/apagar pasos en el secuenciador y mover Cutoff, Resonance, Swing y BPM con efecto inmediato mientras suena. |
-| `T-004` | Exportación | `revision` | `gemini` | Exportar la mezcla a `.wav` descargable y guardar/cargar el patrón en JSON. |
+| `T-001` | Generación por subgénero | `hecho` | `claude` | Al elegir cualquiera de los 13 géneros (incluidos House, Deep House, Acid, Hardcore y Jazz House) y pulsar Generar se fija el BPM del género (~124, ~122, ~130, 170+, ~120) y patrones coherentes (Jazz House: acordes de 7ª/9ª con swing; Acid: bajo tipo TB-303 con acentos y slides). |
+| `T-002` | Reproducción y transporte | `hecho` | `claude` | Play, Pausa y Stop controlan el audio sin desincronizarse ni chocar con el bloqueo de autoplay, con loop continuo y estable. |
+| `T-003` | Edición en tiempo real | `hecho` | `claude` | Mute/solo por canal (Kick, Clap, Hats, Perc, Bass, Chords, Lead), encender/apagar pasos en el secuenciador y mover Cutoff, Resonance, Swing y BPM con efecto inmediato mientras suena. |
+| `T-004` | Exportación | `hecho` | `claude` | Exportar la mezcla a `.wav` descargable y guardar/cargar el patrón en JSON. |
 | `T-005` | Pruebas unitarias del motor musical | `hecho` | `codex` | Pruebas Vitest en `tests/` para generación por género, teoría (escalas/acordes), JSON y WAV; `npm test` en verde. |
-| `T-006` | Publicación | `en_progreso` | `claude` | Repositorio público en GitHub y app desplegada en GitHub Pages. |
+| `T-006` | Publicación | `hecho` | `claude` | Repositorio público en GitHub y app desplegada en GitHub Pages. |
+| `T-007` | Paleta moderna por defecto | `hecho` | `claude` | Sonido actual (capas, estéreo, bajos FM/growl, pads anchos, vocal chops) por defecto en todos los géneros; la paleta clásica 80/90 queda como opción. |

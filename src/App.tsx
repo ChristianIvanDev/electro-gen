@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AudioEngine, renderWav, type TransportState } from './audio/engine'
 import { Sequencer } from './components/Sequencer'
-import { generateSong } from './music/generate'
+import { applyPalette, generateSong } from './music/generate'
 import { GENRES, GENRE_IDS } from './music/genres'
 import { progressionNames, SCALE_LABELS } from './music/names'
 import { randomSeed } from './music/random'
@@ -25,10 +25,9 @@ export default function App() {
   const [position, setPosition] = useState<number | null>(null)
   const [exporting, setExporting] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
-  const engineRef = useRef<AudioEngine | null>(null)
+  const [engine] = useState(() => new AudioEngine(song, (i) => setPosition(i)))
+  const engineRef = useRef<AudioEngine>(engine)
   const fileRef = useRef<HTMLInputElement>(null)
-
-  if (!engineRef.current) engineRef.current = new AudioEngine(song, (i) => setPosition(i))
 
   // Cada cambio del estado llega al motor al instante (tempo, filtro, mezcla, pasos).
   useEffect(() => {
@@ -65,7 +64,7 @@ export default function App() {
   }
 
   const generate = () => {
-    setSong(generateSong(selectedGenre, randomSeed()))
+    setSong((s) => generateSong(selectedGenre, randomSeed(), s.synth.era))
   }
 
   // Barra espaciadora: play/pausa.
@@ -248,6 +247,40 @@ export default function App() {
       </section>
 
       {/* 3. Sonido */}
+      <section aria-label="Paleta de sonido" className="flex flex-wrap items-center gap-3">
+        <span className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Paleta</span>
+        <div role="radiogroup" aria-label="Paleta de sonido" className="flex rounded-xl border border-zinc-800 bg-zinc-900/60 p-1">
+          {(
+            [
+              ['modern', 'Moderna', 'Capas, estéreo y procesado actual'],
+              ['classic', 'Clásica 80/90', 'TR-909/808, TB-303, Juno y M1'],
+            ] as const
+          ).map(([era, label, hint]) => {
+            const active = song.synth.era === era
+            return (
+              <button
+                key={era}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                title={hint}
+                onClick={() => setSong((s) => applyPalette(s, era))}
+                className={[
+                  'rounded-lg px-4 py-1.5 text-sm font-semibold transition-colors duration-150',
+                  active ? 'text-zinc-950' : 'text-zinc-400 hover:text-zinc-100',
+                ].join(' ')}
+                style={active ? { background: accent } : undefined}
+              >
+                {label}
+              </button>
+            )
+          })}
+        </div>
+        <span className="text-xs text-zinc-500">
+          {song.synth.era === 'modern' ? 'Bombos por capas, estéreo, bajos FM y pads anchos.' : 'El sonido analógico de las máquinas clásicas.'}
+        </span>
+      </section>
+
       <section aria-label="Sonidos" className="grid grid-cols-2 gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:grid-cols-3 lg:grid-cols-6">
         <Select label="Caja de ritmos" value={song.synth.drumKit} options={KIT_OPTIONS} onChange={(v) => setSynth({ drumKit: v })} />
         <Select label="Clap / caja" value={song.synth.clapSound} options={CLAP_OPTIONS} onChange={(v) => setSynth({ clapSound: v })} />
@@ -341,6 +374,7 @@ const pct = (v: number) => `${Math.round(v * 100)}%`
 
 type Opt<T extends string> = [T, string][]
 const KIT_OPTIONS: Opt<Song['synth']['drumKit']> = [
+  ['modern', 'Moderno (capas)'],
   ['909', 'TR-909'],
   ['808', 'TR-808'],
   ['707', 'TR-707'],
@@ -359,6 +393,8 @@ const PERC_OPTIONS: Opt<Song['synth']['percSound']> = [
   ['tom', 'Toms'],
 ]
 const BASS_OPTIONS: Opt<Song['synth']['bassSound']> = [
+  ['fm', 'FM moderno'],
+  ['growl', 'Growl (neuro)'],
   ['acid303', 'TB-303 acid'],
   ['sub', 'Sub-bajo'],
   ['organ', 'Órgano M1'],
@@ -368,6 +404,9 @@ const BASS_OPTIONS: Opt<Song['synth']['bassSound']> = [
   ['rumble', 'Rumble (techno)'],
 ]
 const CHORD_OPTIONS: Opt<Song['synth']['chordSound']> = [
+  ['widepad', 'Pad ancho'],
+  ['vocal', 'Vocal chops'],
+  ['futurepluck', 'Pluck moderno'],
   ['juno', 'Pad Juno'],
   ['rhodes', 'Rhodes'],
   ['piano', 'Piano house M1'],

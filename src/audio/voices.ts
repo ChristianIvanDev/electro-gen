@@ -81,7 +81,47 @@ export interface KickParams {
   decay: number
 }
 
+/** Panorama estéreo (-1 izquierda, 1 derecha). */
+function pan(ctx: Ctx, value: number) {
+  const p = ctx.createStereoPanner()
+  p.pan.value = value
+  return p
+}
+
+/**
+ * Bombo moderno por capas: sub limpio con caída larga + "knock" de cuerpo +
+ * transitorio brillante. Es como se construyen los bombos de producción actual.
+ */
+function kickModern(ctx: Ctx, out: AudioNode, noiseBuf: AudioBuffer, t: number, vel: number, p: KickParams) {
+  const decay = p.decay * 1.15
+  const sub = osc(ctx, 'sine', p.tune * 8, t, t + decay + 0.2)
+  sub.frequency.exponentialRampToValueAtTime(p.tune * 2.2, t + 0.01)
+  sub.frequency.exponentialRampToValueAtTime(p.tune * 1.02, t + 0.06)
+  sub.frequency.linearRampToValueAtTime(p.tune * 0.94, t + decay)
+  const subG = vca(ctx)
+  subG.gain.setValueAtTime(MIN, t)
+  subG.gain.linearRampToValueAtTime(vel, t + 0.001)
+  subG.gain.setValueAtTime(vel * 0.95, t + 0.05)
+  subG.gain.exponentialRampToValueAtTime(MIN, t + decay)
+  sub.connect(subG).connect(out)
+
+  // Knock: cuerpo medio que se oye en altavoces pequeños.
+  const knock = osc(ctx, 'triangle', p.tune * 4.2, t, t + 0.08)
+  knock.frequency.exponentialRampToValueAtTime(p.tune * 2.4, t + 0.04)
+  const knockG = vca(ctx)
+  perc(knockG.gain, t, vel * 0.32, 0.0008, 0.045)
+  knock.connect(knockG).connect(out)
+
+  // Transitorio: ruido brillante muy corto.
+  const n = noise(ctx, noiseBuf, t, 0.02)
+  const bp = filter(ctx, 'bandpass', 5200, 0.8)
+  const nG = vca(ctx)
+  perc(nG.gain, t, vel * 0.5, 0.0005, 0.007)
+  n.connect(bp).connect(nG).connect(out)
+}
+
 export function kick(ctx: Ctx, out: AudioNode, noiseBuf: AudioBuffer, t: number, vel: number, p: KickParams) {
+  if (p.kit === 'modern') return kickModern(ctx, out, noiseBuf, t, vel, p)
   const decay = p.kit === '808' ? p.decay * 2.2 : p.decay
   const o = osc(ctx, 'sine', p.tune * 6, t, t + decay + 0.2)
   const f = o.frequency
@@ -124,6 +164,7 @@ export function kick(ctx: Ctx, out: AudioNode, noiseBuf: AudioBuffer, t: number,
 export function clap(ctx: Ctx, out: AudioNode, noiseBuf: AudioBuffer, t: number, vel: number, kit: DrumKit, sound: ClapSound) {
   if (sound === 'snare') return snare(ctx, out, noiseBuf, t, vel, kit)
   if (sound === 'rim') return rim(ctx, out, t, vel)
+  if (kit === 'modern') return clapModern(ctx, out, noiseBuf, t, vel)
   const tail = kit === '808' ? 0.32 : kit === '707' ? 0.16 : 0.22
   const n = noise(ctx, noiseBuf, t, tail + 0.1)
   const bp = filter(ctx, 'bandpass', kit === '808' ? 1000 : 1200, 1.1)
@@ -143,6 +184,38 @@ export function clap(ctx: Ctx, out: AudioNode, noiseBuf: AudioBuffer, t: number,
   p.linearRampToValueAtTime(vel * 0.85, s + 0.001)
   p.exponentialRampToValueAtTime(MIN, s + tail)
   n.connect(bp).connect(hp).connect(g).connect(out)
+}
+
+/** Clap moderno: dos capas abiertas en estéreo con microdesfase y cuerpo. */
+function clapModern(ctx: Ctx, out: AudioNode, noiseBuf: AudioBuffer, t: number, vel: number) {
+  for (const [side, offset, freq] of [
+    [-0.35, 0, 1500],
+    [0.35, 0.004, 1100],
+  ] as const) {
+    const s0 = t + offset
+    const n = noise(ctx, noiseBuf, s0, 0.45)
+    const bp = filter(ctx, 'bandpass', freq, 0.9)
+    const hp = filter(ctx, 'highpass', 500)
+    const g = vca(ctx)
+    const pr = g.gain
+    pr.setValueAtTime(MIN, s0)
+    for (let i = 0; i < 4; i++) {
+      const s = s0 + i * 0.009
+      pr.setValueAtTime(MIN, s)
+      pr.linearRampToValueAtTime(vel * 0.8, s + 0.0007)
+      pr.exponentialRampToValueAtTime(vel * 0.1, s + 0.008)
+    }
+    const tl = s0 + 0.036
+    pr.setValueAtTime(MIN, tl)
+    pr.linearRampToValueAtTime(vel * 0.75, tl + 0.001)
+    pr.exponentialRampToValueAtTime(MIN, tl + 0.26)
+    n.connect(bp).connect(hp).connect(g).connect(pan(ctx, side)).connect(out)
+  }
+  const body = osc(ctx, 'sine', 230, t, t + 0.1)
+  body.frequency.exponentialRampToValueAtTime(180, t + 0.04)
+  const bg = vca(ctx)
+  perc(bg.gain, t, vel * 0.16, 0.001, 0.06)
+  body.connect(bg).connect(out)
 }
 
 export function snare(ctx: Ctx, out: AudioNode, noiseBuf: AudioBuffer, t: number, vel: number, kit: DrumKit) {
@@ -174,7 +247,25 @@ export function rim(ctx: Ctx, out: AudioNode, t: number, vel: number) {
 const HAT_FREQS = [205.3, 304.4, 369.6, 522.7, 540, 800]
 
 /** Hats metálicos estilo 808 (seis cuadradas desafinadas) con ruido extra para el 909. */
-export function hat(ctx: Ctx, out: AudioNode, noiseBuf: AudioBuffer, t: number, vel: number, kit: DrumKit, open: boolean): GainNode {
+export function hat(ctx: Ctx, out: AudioNode, noiseBuf: AudioBuffer, t: number, vel: number, kit: DrumKit, open: boolean, side = 0): GainNode {
+  if (kit === 'modern') {
+    // Hats modernos: ruido nítido con un toque metálico, abiertos en estéreo.
+    const decay = open ? 0.38 : 0.045
+    const n = noise(ctx, noiseBuf, t, decay + 0.05)
+    const hp = filter(ctx, 'highpass', open ? 7500 : 9000)
+    const shelf = ctx.createBiquadFilter()
+    shelf.type = 'peaking'
+    shelf.frequency.value = 12000
+    shelf.gain.value = 5
+    const g = vca(ctx)
+    perc(g.gain, t, vel * 0.28, 0.0006, decay)
+    const metal = ctx.createGain()
+    metal.gain.value = 0.06
+    for (const fr of HAT_FREQS) osc(ctx, 'square', fr * 1.6, t, t + decay + 0.05).connect(metal)
+    metal.connect(hp)
+    n.connect(hp).connect(shelf).connect(g).connect(pan(ctx, side)).connect(out)
+    return g
+  }
   const decay = open ? (kit === '808' ? 0.45 : 0.32) : kit === '808' ? 0.04 : 0.055
   const bp = filter(ctx, 'bandpass', 10000, 0.8)
   const hp = filter(ctx, 'highpass', 7200)
@@ -194,7 +285,9 @@ export function hat(ctx: Ctx, out: AudioNode, noiseBuf: AudioBuffer, t: number, 
   return g
 }
 
-export function percussion(ctx: Ctx, out: AudioNode, noiseBuf: AudioBuffer, t: number, vel: number, sound: PercSound, variant: number) {
+export function percussion(ctx: Ctx, dest: AudioNode, noiseBuf: AudioBuffer, t: number, vel: number, sound: PercSound, variant: number, side = 0) {
+  const out = side ? pan(ctx, side) : dest
+  if (side) out.connect(dest)
   switch (sound) {
     case 'shaker': {
       const n = noise(ctx, noiseBuf, t, 0.12)
@@ -297,6 +390,12 @@ const MONO_BASE: Omit<MonoSpec, 'oscs'> = {
 
 export function bassSpec(sound: BassSound, wave: OscillatorType): MonoSpec {
   switch (sound) {
+    case 'fm':
+      // Bajo FM moderno (house/tech house actual): pegada metálica + sub.
+      return { ...MONO_BASE, oscs: [sine(1, 0, 1), sine(0.5, 0, 0.9)], fm: { ratio: 1, index: 2.6, decay: 0.16 }, cutoffMul: 2.2, envMod: 1, filterDecay: 0.15, resMul: 0.2, attack: 0.002, decay: 0.22, sustain: 0.45, release: 0.05, drive: 0.55, gate: 0.8, level: 0.5 }
+    case 'growl':
+      // Bajo "neuro" con sub separado y saturación fuerte.
+      return { ...MONO_BASE, oscs: [saw(1, -9), saw(1, 9), sq(1, 0, 0.5), sine(0.5, 0, 1.3)], stages: 2, cutoffMul: 0.8, envMod: 1.2, filterDecay: 0.3, resMul: 0.7, sustain: 0.9, release: 0.1, lfo: { rate: -1, depth: 1.2 }, drive: 0.85, gate: 2.5, level: 0.34 }
     case 'acid303':
       return { ...MONO_BASE, oscs: [{ type: wave, ratio: 1, detune: 0, gain: 1 }], stages: 2, cutoffMul: 0.55, envMod: 5, filterDecay: 0.2, resMul: 1, attack: 0.003, decay: 0.35, sustain: 0.55, release: 0.02, glide: 0.055, drive: 0.35, gate: 0.55, level: 0.42 }
     case 'reese':
@@ -523,6 +622,79 @@ export function chord(
   }
 
   switch (sound) {
+    case 'widepad': {
+      // Pad moderno ancho: sierras desafinadas repartidas a izquierda y derecha.
+      const lp = filter(ctx, 'lowpass', Math.min(16000, cutoff * 1.3), 0.7)
+      lp.frequency.setValueAtTime(cutoff * 0.6, t)
+      lp.frequency.linearRampToValueAtTime(Math.min(16000, cutoff * 1.3), t + Math.min(0.8, dur * 0.6))
+      const hp = filter(ctx, 'highpass', 220)
+      lp.connect(hp).connect(out)
+      for (const fr of freqs) {
+        const { g, stop } = sustainVoice(Math.min(0.25, dur * 0.3), 0.85, 0.7, perNote * 0.4)
+        for (const [det, side] of [
+          [-17, -0.9],
+          [-6, -0.4],
+          [6, 0.4],
+          [17, 0.9],
+        ] as const) {
+          osc(ctx, 'sawtooth', fr, t, stop, det).connect(pan(ctx, side)).connect(g)
+        }
+        g.connect(lp)
+      }
+      return
+    }
+    case 'vocal': {
+      // "Vocal chops": sierras por tres filtros de formante (vocal "ah"), como en el house actual.
+      const mix = ctx.createGain()
+      mix.gain.value = 1.8
+      mix.connect(out)
+      const voiceBus = ctx.createGain()
+      for (const [fr0, q, gain] of [
+        [800, 8, 1],
+        [1150, 9, 0.6],
+        [2900, 10, 0.25],
+      ] as const) {
+        const bp = filter(ctx, 'bandpass', fr0, q)
+        const fg = ctx.createGain()
+        fg.gain.value = gain
+        voiceBus.connect(bp).connect(fg).connect(mix)
+      }
+      for (const [i, fr] of freqs.entries()) {
+        const g = vca(ctx)
+        g.gain.setValueAtTime(MIN, t)
+        g.gain.linearRampToValueAtTime(perNote * 0.9, t + 0.008)
+        g.gain.setTargetAtTime(perNote * 0.7, t + 0.01, 0.1)
+        g.gain.setTargetAtTime(MIN, end, 0.04)
+        osc(ctx, 'sawtooth', fr, t, end + 0.25, (i % 2 ? 1 : -1) * 5).connect(g).connect(voiceBus)
+      }
+      return
+    }
+    case 'futurepluck': {
+      // Pluck moderno: capas de sierra con filtro rápido, abierto en estéreo.
+      const lp = filter(ctx, 'lowpass', cutoff, 1.2)
+      lp.frequency.setValueAtTime(Math.min(16000, cutoff * 5), t)
+      lp.frequency.setTargetAtTime(cutoff * 0.4, t, 0.06)
+      lp.connect(out)
+      for (const fr of freqs) {
+        const g = vca(ctx)
+        g.gain.setValueAtTime(MIN, t)
+        g.gain.linearRampToValueAtTime(perNote * 0.6, t + 0.002)
+        g.gain.setTargetAtTime(MIN, t + 0.002, 0.16)
+        const stop = t + 1
+        for (const [det, side] of [
+          [-10, -0.6],
+          [0, 0],
+          [10, 0.6],
+        ] as const) {
+          osc(ctx, 'sawtooth', fr, t, stop, det).connect(pan(ctx, side)).connect(g)
+        }
+        const oct = ctx.createGain()
+        oct.gain.value = 0.3
+        osc(ctx, 'square', fr * 2, t, stop).connect(oct).connect(g)
+        g.connect(lp)
+      }
+      return
+    }
     case 'rhodes': {
       for (const fr of freqs) {
         const stop = end + 0.6

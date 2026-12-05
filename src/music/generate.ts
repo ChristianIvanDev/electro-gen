@@ -1,6 +1,6 @@
 import { GENRES } from './genres'
 import { createRng, type Rng } from './random'
-import { BARS, STEPS, TRACK_IDS, type GenreId, type Song, type Step, type Track, type TrackId } from './types'
+import { BARS, STEPS, TRACK_IDS, type GenreId, type Song, type SoundEra, type Step, type Synth, type Track, type TrackId } from './types'
 
 export function emptyStep(): Step {
   return { on: false, accent: false, slide: false, degree: 0 }
@@ -260,7 +260,7 @@ const BUILDERS: Record<GenreId, (r: Rng) => Patterns> = {
 }
 
 /** Genera una canción completa para el género. La misma semilla da siempre el mismo resultado. */
-export function generateSong(genre: GenreId, seed: number): Song {
+export function generateSong(genre: GenreId, seed: number, era: SoundEra = 'modern'): Song {
   const info = GENRES[genre]
   const r = createRng(seed)
   const bpm = r.int(info.bpm[0], info.bpm[1])
@@ -273,7 +273,7 @@ export function generateSong(genre: GenreId, seed: number): Song {
     TRACK_IDS.map((id): [TrackId, Track] => [id, { id, steps: patterns[id], muted: false, solo: false, volume: 0 }]),
   ) as Record<TrackId, Track>
 
-  const synth = { ...info.synth }
+  const synth = { ...(era === 'classic' ? info.classic : info.synth) }
   if (genre === 'acid') synth.bassWave = r.pick(['sawtooth', 'sawtooth', 'square'] as const)
 
   return {
@@ -297,4 +297,15 @@ export function isAudible(song: Song, id: TrackId): boolean {
   const track = song.tracks[id]
   if (anySolo) return track.solo
   return !track.muted
+}
+
+/** Campos de "qué suena" que cambian al pasar de paleta moderna a clásica. */
+const PALETTE_KEYS = ['era', 'drumKit', 'clapSound', 'percSound', 'bassSound', 'chordSound', 'leadSound', 'chordGate'] as const
+
+/** Cambia la paleta de sonidos de una canción sin tocar sus patrones ni la mezcla. */
+export function applyPalette(song: Song, era: SoundEra): Song {
+  const preset = era === 'classic' ? GENRES[song.genre].classic : GENRES[song.genre].synth
+  const synth: Synth = { ...song.synth }
+  for (const key of PALETTE_KEYS) (synth as unknown as Record<string, unknown>)[key] = preset[key]
+  return { ...song, synth }
 }

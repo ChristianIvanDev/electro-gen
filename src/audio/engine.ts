@@ -30,6 +30,7 @@ interface Rig {
   chorus: Tone.Chorus
   /** Ganancia que "bombea" con el bombo (sidechain). */
   duck: Tone.Gain
+  widener: Tone.StereoWidener
   kickShaper: WaveShaperNode
   bass: V.MonoVoice | null
   lead: V.MonoVoice | null
@@ -50,12 +51,23 @@ async function createRig(): Promise<Rig> {
   const keep = <T extends Tone.ToneAudioNode>(n: T) => (nodes.push(n), n)
 
   const master = keep(new Tone.Gain(Tone.dbToGain(-3)))
+  // Compresión multibanda suave (estilo "OTT" ligero) + pegamento + limitador.
+  const multiband = keep(
+    new Tone.MultibandCompressor({
+      lowFrequency: 180,
+      highFrequency: 3200,
+      low: { threshold: -18, ratio: 3, attack: 0.02, release: 0.2 },
+      mid: { threshold: -20, ratio: 2.5, attack: 0.01, release: 0.15 },
+      high: { threshold: -24, ratio: 3, attack: 0.005, release: 0.1 },
+    }),
+  )
   const glue = keep(new Tone.Compressor({ threshold: -14, ratio: 2.5, attack: 0.02, release: 0.15, knee: 8 }))
   const limiter = keep(new Tone.Limiter(-0.8))
-  master.chain(glue, limiter, Tone.getDestination())
+  master.chain(multiband, glue, limiter, Tone.getDestination())
 
   const duck = keep(new Tone.Gain(1))
-  duck.connect(master)
+  const widener = keep(new Tone.StereoWidener(0.6))
+  duck.chain(widener, master)
 
   const reverb = keep(new Tone.Reverb({ decay: 3.2, preDelay: 0.02, wet: 1 }))
   await reverb.ready
@@ -114,6 +126,7 @@ async function createRig(): Promise<Rig> {
     delay,
     chorus,
     duck,
+    widener,
     kickShaper,
     bass: null,
     lead: null,
@@ -144,7 +157,7 @@ function syncVoices(rig: Rig, synth: Synth) {
 }
 
 /** Aplica parámetros continuos de la canción (tempo, swing, filtro, mezcla). Seguro de llamar en cada cambio. */
-function applySong(rig: Rig, song: Song, transport: ReturnType<typeof Tone.getTransport>) {
+function applySong(rig: Rig, song: Song, transport: ReturnType<typeof Tone.getTransport>, immediate = false) {
   const s = song.synth
   syncVoices(rig, s)
   transport.bpm.value = song.bpm
@@ -155,7 +168,7 @@ function applySong(rig: Rig, song: Song, transport: ReturnType<typeof Tone.getTr
   rig.bass?.setParams(s.cutoff, s.resonance, song.bpm, now)
   rig.lead?.setParams(Math.min(16000, s.cutoff * 1.4), Math.min(s.resonance, 10), song.bpm, now)
 
-  const drive = s.drumKit === 'gabber' ? Math.max(0.85, s.kickDrive) : s.kickDrive
+  const drive = s.drumKit === 'gabber' ? Math.max(0.85, s.kickDrive) : s.drumKit === 'modern' ? Math.max(0.15, s.kickDrive) : s.kickDrive
   const driveKey = drive.toFixed(2)
   if (rig.driveKey !== driveKey) {
     rig.kickShaper.curve = V.driveCurve(drive)
@@ -166,11 +179,13 @@ function applySong(rig: Rig, song: Song, transport: ReturnType<typeof Tone.getTr
   rig.delayIn.gain.rampTo(s.delay * 0.8, 0.05)
   rig.delay.delayTime.rampTo((60 / song.bpm) * 0.75, 0.05) // corchea con puntillo
   rig.chorus.wet.value = s.chordSound === 'juno' ? 0.65 : s.chordSound === 'rhodes' ? 0.35 : 0.15
+  rig.widener.width.rampTo(s.era === 'modern' ? 0.68 : 0.5, 0.05)
 
   for (const id of TRACK_IDS) {
     // Mute/solo con el propio fader (los envíos son post-fader, así que también callan).
     const level = isAudible(song, id) ? TRACK_TRIM[id] + song.tracks[id].volume : -90
-    rig.channels[id].volume.rampTo(level, 0.02)
+    if (immediate) rig.channels[id].volume.value = level
+    else rig.channels[id].volume.rampTo(level, 0.02)
     rig.reverbSends[id].gain.rampTo(REVERB_SEND[id], 0.05)
     rig.delaySends[id].gain.rampTo(DELAY_SEND[id], 0.05)
   }
@@ -211,12 +226,16 @@ function playStep(rig: Rig, song: Song, index: number, time: number) {
       rig.openHat = null
     }
     const open = h.degree === 1
-    const g = V.hat(ctx, rig.inputs.hats, rig.noise, time, open ? 0.75 : h.accent ? 0.85 : 0.55, s.drumKit, open)
+    const side = s.drumKit === 'modern' ? (open ? 0.25 : step % 4 === 2 ? 0.15 : -0.12) : 0
+    const g = V.hat(ctx, rig.inputs.hats, rig.noise, time, open ? 0.75 : h.accent ? 0.85 : 0.55, s.drumKit, open, side)
     if (open) rig.openHat = g
   }
 
   const p = t.perc.steps[step]
-  if (p.on) V.percussion(ctx, rig.inputs.perc, rig.noise, time, p.accent ? 1 : 0.7, s.percSound, p.degree)
+  if (p.on) {
+    const side = s.era === 'modern' ? (step % 2 ? 0.4 : -0.3) : 0
+    V.percussion(ctx, rig.inputs.perc, rig.noise, time, p.accent ? 1 : 0.7, s.percSound, p.degree, side)
+  }
 
   monoStep(rig, 'bass', song, step, chordDegree, time, sixteenth)
   monoStep(rig, 'lead', song, step, chordDegree, time, sixteenth)
@@ -280,6 +299,8 @@ export class AudioEngine {
   private seq: Tone.Sequence | null = null
   private song: Song
   private onStep: (index: number) => void
+  /** Sube con cada stop/pausa: un play que aún esperaba al motor no arranca después. */
+  private playToken = 0
 
   constructor(song: Song, onStep: (index: number) => void) {
     this.song = song
@@ -292,7 +313,7 @@ export class AudioEngine {
       Tone.getContext().lookAhead = 0.08
       this.rigPromise = createRig().then((rig) => {
         this.rig = rig
-        applySong(rig, this.song, Tone.getTransport())
+        applySong(rig, this.song, Tone.getTransport(), true)
         this.seq = createSequence(rig, () => this.song, this.onStep)
         this.seq.start(0)
         return rig
@@ -309,19 +330,23 @@ export class AudioEngine {
 
   /** Debe llamarse desde un gesto del usuario (clic) para cumplir la política de autoplay. */
   async play() {
+    const token = ++this.playToken
     await Tone.start()
     await this.ensure()
+    if (token !== this.playToken) return
     const transport = Tone.getTransport()
     if (transport.state !== 'started') transport.start('+0.06')
   }
 
   pause() {
+    this.playToken++
     const transport = Tone.getTransport()
     if (transport.state === 'started') transport.pause()
     if (this.rig) silenceVoices(this.rig)
   }
 
   stop() {
+    this.playToken++
     const transport = Tone.getTransport()
     transport.stop()
     transport.position = 0
@@ -353,7 +378,7 @@ export async function renderBuffer(song: Song, loops = 2): Promise<AudioBuffer> 
   const result = await Tone.Offline(async () => {
     const transport = Tone.getTransport()
     const rig = await createRig()
-    applySong(rig, song, transport)
+    applySong(rig, song, transport, true)
     const seq = createSequence(rig, () => song)
     seq.loop = loops
     seq.start(0)
