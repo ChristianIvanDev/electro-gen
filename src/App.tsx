@@ -6,6 +6,7 @@ import { Sequencer } from './components/Sequencer'
 import { formatTime } from './components/format'
 import { Timeline } from './components/Timeline'
 import { LivePanel } from './components/LivePanel'
+import { MidiSettings } from './components/MidiSettings'
 import { Library } from './components/Library'
 import { loadSamples } from './audio/samples'
 import { arrangementSeconds, generateArrangement, MAX_MINUTES, MIN_MINUTES, parseArrangement, regenerateUnlocked, sectionAt, sectionStarts, type Arrangement } from './music/arrange'
@@ -16,7 +17,7 @@ import { progressionNames, SCALE_LABELS } from './music/names'
 import { randomSeed } from './music/random'
 import { SongFormatError, songFromJson, songToJson } from './music/serialize'
 import { deleteSong as deleteLibrarySong, listSongs, pushHistory, renameSong as renameLibrarySong, saveSong as saveLibrarySong, toggleFavorite as toggleLibraryFavorite, type LibraryEntry } from './music/library'
-import { decodeShare, encodeShare } from './music/share'
+import { decodeArrangement, decodeShare, encodeArrangement, encodeShare } from './music/share'
 import { midiToName } from './music/theory'
 import { STEPS, type GenreId, type Song, type Step, type TrackId } from './music/types'
 
@@ -92,6 +93,18 @@ export default function App() {
     prevBarsRef.current = nextBars
     engine.setArrangement(arrangement)
   }, [engine, arrangement])
+
+  useEffect(() => {
+    if (!initialShare?.arr) return
+    let cancelled = false
+    void decodeArrangement(initialShare.arr).then((decoded) => {
+      if (cancelled || !decoded) return
+      setCustomArrangement(decoded)
+      setMode('song')
+      setMinutes(decoded.minutes)
+    })
+    return () => { cancelled = true }
+  }, [initialShare])
 
   useEffect(() => {
     engine.setOnEnd(() => {
@@ -366,10 +379,12 @@ export default function App() {
 
   const copyShareLink = async () => {
     const url = new URL(window.location.href)
-    url.hash = encodeShare({ genre: song.genre, seed: song.seed, era: song.synth.era, mode, minutes })
     try {
+      const encodedArrangement = customArrangement ? await encodeArrangement(customArrangement) : undefined
+      url.hash = encodeShare({ genre: song.genre, seed: song.seed, era: song.synth.era, mode: customArrangement ? 'song' : mode, minutes: customArrangement?.minutes ?? minutes }, encodedArrangement)
+      const omitted = Boolean(customArrangement && !decodeShare(url.hash)?.arr)
       await navigator.clipboard.writeText(url.toString())
-      setMessage('Enlace copiado al portapapeles.')
+      setMessage(omitted ? 'Enlace copiado; el mapa editado era demasiado grande y no se incluyó.' : 'Enlace copiado al portapapeles.')
     } catch {
       setMessage('No se pudo copiar el enlace. Comprueba los permisos del navegador.')
     }
@@ -598,6 +613,14 @@ export default function App() {
         recordingSeconds={recordingSeconds}
         onToggleRecording={() => void toggleRecording()}
         accent={accent}
+      />
+      <MidiSettings
+        sections={arrangement?.sections ?? []}
+        accent={accent}
+        onAction={(action) => {
+          if (action.type === 'section') engineRef.current?.queueSection(action.index, quantize)
+          else handlePerformFilter(action.value)
+        }}
       />
 
       {/* Información de la pista */}

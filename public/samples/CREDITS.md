@@ -40,3 +40,15 @@ De [VSCO-2 CE](https://github.com/sgossner/VSCO-2-CE) de Versilian Studios, domi
 | strings-48, 52 | Strings/Viola Section/susvib/ViolaEns_susvib_C2, E2 _v2_1 |
 | brass-tbn-41…62 | Brass/Tenor Trombone/stac/tenortbn_stac_F1, A#1, F2, A#2, D3 _v3_rr1 |
 | brass-tpt-53…84 | Brass/Trumpet/stac/Sum_SHTrumpet_stac_F2, A2, C3, D#3, F3, G3, A#3, D4, F4, A4, C5 _v3_rr1 |
+
+## Capas suaves y segundas tomas
+
+| Archivos | Origen |
+| --- | --- |
+| piano-s-48…72 | VCSL · Grand Piano, Kawai/Sustains/GPiano_sus_C3…C5 _v1_rr1_Player |
+| vibes-s-48…72 | VCSL · Vibraphone/Hard Mallets/Vibes_hard_C3…C5 _v2_rr1_Main |
+| sax-s-58…76 | VCSL · Tenor Saxophone/BrettTenor_NV_Main_A#3…E5 _vl2_rr1 |
+| strings-s-48…79 | VSCO-2 CE · Violin Section susVib _v1 y Viola Section susvib _v1_1 |
+| ubass-b-28…49 | VSCO-2 CE · Solo Contrabass/Pizz _v1_rr2 |
+| brass-tbn-b-41…62 | VSCO-2 CE · Tenor Trombone/stac _v3_rr2 |
+| brass-tpt-b-53…84 | VSCO-2 CE · Trumpet/stac _v3_rr2 |

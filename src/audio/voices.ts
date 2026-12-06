@@ -799,7 +799,7 @@ export class SampleVoice {
     let midi = Math.round(69 + 12 * Math.log2(freq / 440))
     if (this.group === 'sax') while (midi > 79) midi -= 12
 
-    const hit = pitchedSample(this.group, midi)
+    const hit = pitchedSample(this.group, midi, vel, hitRandom(t, 11 + midi))
     if (!hit) {
       this.stopActive(t)
       this.ensureFallback().noteOn(t, freq, vel, accent, legato)
@@ -957,7 +957,7 @@ function pitchedChord(ctx: Ctx, out: AudioNode, t: number, freqs: number[], vel:
   let played = false
   for (const fr of freqs) {
     const midi = Math.round(69 + 12 * Math.log2(fr / 440))
-    const s = pitchedSample(o.group, midi)
+    const s = pitchedSample(o.group, midi, vel, hitRandom(t, 13 + midi))
     if (!s) break
     played = true
     const src = ctx.createBufferSource()
@@ -1149,7 +1149,7 @@ export function chord(
       let played = false
       for (const fr of freqs) {
         const midi = Math.round(69 + 12 * Math.log2(fr / 440))
-        const s = pitchedSample('strings', midi)
+        const s = pitchedSample('strings', midi, vel, hitRandom(t, 17 + midi))
         if (!s) break
         played = true
         const natural = s.buffer.duration / s.rate
@@ -1190,7 +1190,8 @@ export function chord(
       for (const [i, fr] of freqs.entries()) {
         const midi = Math.round(69 + 12 * Math.log2(fr / 440))
         const primary = midi >= 60 ? 'trumpet' : 'trombone'
-        const s = pitchedSample(primary, midi) ?? pitchedSample(primary === 'trumpet' ? 'trombone' : 'trumpet', midi)
+        const r = hitRandom(t, 19 + midi)
+        const s = pitchedSample(primary, midi, vel, r) ?? pitchedSample(primary === 'trumpet' ? 'trombone' : 'trumpet', midi, vel, r)
         if (!s) break
         played = true
         const triggerBrass = (sample: { buffer: AudioBuffer; rate: number }, gainMul: number) => {
@@ -1207,7 +1208,7 @@ export function chord(
         }
         triggerBrass(s, 2.1)
         if (i === 0 && midi >= 60) {
-          const subTbn = pitchedSample('trombone', midi - 12)
+          const subTbn = pitchedSample('trombone', midi - 12, vel, 1 - r)
           if (subTbn) triggerBrass(subTbn, 1.0)
         }
       }

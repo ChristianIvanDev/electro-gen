@@ -5,7 +5,7 @@ import { songFromJson, songToJson } from '../src/music/serialize'
 import { generateSong } from '../src/music/generate'
 import { songToMidi } from '../src/music/midi'
 
-const PITCHED_GROUP_LENGTHS = { piano: 7, vibes: 8, marimba: 6, sax: 7, upright: 7, strings: 10, trombone: 5, trumpet: 11 } as const
+const PITCHED_GROUP_LENGTHS = { piano: 7, vibes: 8, marimba: 6, sax: 7, upright: 7, strings: 10, trombone: 5, trumpet: 11, pianoSoft: 7, vibesSoft: 8, saxSoft: 7, stringsSoft: 10, uprightB: 7, tromboneB: 5, trumpetB: 11 } as const
 const VALID = {
   percSound: ['shaker', 'conga', 'cowbell', 'rim', 'tom', 'tambourine', 'bongo', 'woodblock', 'triangle'],
   bassSound: ['fm', 'growl', 'acid303', 'sub', 'reese', 'organ', 'rolling', 'wobble', 'rumble', 'upright'],
@@ -78,5 +78,18 @@ describe('genre preset instrument values', () => {
       expect(VALID.chordSound, `${genre} ${palette} chordSound`).toContain(synth.chordSound)
       expect(VALID.leadSound, `${genre} ${palette} leadSound`).toContain(synth.leadSound)
     }
+  })
+})
+
+describe('capas y tomas', () => {
+  it('elige capa suave sin acento, la fuerte con acento y alterna la segunda toma', async () => {
+    const { pickVariant, PITCHED } = await import('../src/audio/samples')
+    expect(pickVariant('piano', 0.72, 0)).toBe('pianoSoft')
+    expect(pickVariant('piano', 0.9, 0.9)).toBe('piano')
+    expect(pickVariant('upright', 0.72, 0.2)).toBe('upright')
+    expect(pickVariant('upright', 0.72, 0.7)).toBe('uprightB')
+    expect(pickVariant('marimba', 0.5, 0.9)).toBe('marimba')
+    expect(PITCHED.pianoSoft).toEqual(PITCHED.piano)
+    expect(PITCHED.trumpetB).toEqual(PITCHED.trumpet)
   })
 })

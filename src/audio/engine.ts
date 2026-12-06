@@ -1,5 +1,6 @@
 import * as Tone from 'tone'
 import { RENDER_SR, songRenderFrames } from './frames'
+import { mixTrimDb } from './mixTrim'
 import { arrangementBars, fillSteps, sectionAt, sectionStarts, variationPatterns, type Arrangement, type Section, type SectionPosition } from '../music/arrange'
 import { isAudible } from '../music/generate'
 import { chordMidi, degreeToMidi, midiToFreq } from '../music/theory'
@@ -32,6 +33,8 @@ interface Rig {
   delay: Tone.FeedbackDelay
   chorus: Tone.Chorus
   /** Filtro DJ de actuación en vivo (paso bajo / paso alto) antes de la compresión. */
+  /** Suma de todos los canales antes del maestro (lleva el ajuste de nivel por género). */
+  master: Tone.Gain
   djLow: Tone.Filter
   djHigh: Tone.Filter
   ceiling: Tone.WaveShaper
@@ -186,6 +189,7 @@ function createRig(): Rig {
     delayIn,
     delay,
     chorus,
+    master,
     djLow,
     djHigh,
     ceiling,
@@ -262,6 +266,10 @@ function applySong(rig: Rig, song: Song, transport: ReturnType<typeof Tone.getTr
   transport.swing = song.swing
   transport.swingSubdivision = '16n'
   const now = rig.ctx.currentTime
+  // Nivel parejo entre géneros (-3 dB de margen + ajuste medido por género).
+  const trim = Tone.dbToGain(-3 + mixTrimDb(song.genre))
+  if (immediate) rig.master.gain.value = trim
+  else rig.master.gain.setTargetAtTime(trim, now, 0.05)
 
   rig.bass?.setParams(s.cutoff, s.resonance, song.bpm, now)
   rig.lead?.setParams(Math.min(16000, s.cutoff * 1.4), Math.min(s.resonance, 10), song.bpm, now)

@@ -46,3 +46,14 @@ React + TypeScript + Tailwind CSS + Tone.js, solo frontend (Vite). Pruebas con V
 | `T-021` | PWA sin conexión | `hecho` | `claude` | Manifest, iconos y service worker propios (sin dependencias); instalable y usable sin red tras la primera visita. |
 | `T-022` | Contrabajo, cuerdas y metales | `hecho` | `gemini` | Bajo `'upright'` (contrabajo pizzicato real), acordes `'strings'` (sección de cuerdas, ataque lento, cola larga) y `'brass'` (stab de trompetas + trombones) con muestras VSCO-2 CE y respaldo sintetizado; presets que los usen; verificaciones en verde. |
 | `T-023` | Carga diferida | `hecho` | `claude` | Tone.js y motor se cargan al primer Play/exportación; bundle inicial bien por debajo de 500 kB. |
+| `T-024` | Stems que suman la mezcla | `pendiente` | `codex` | Opción de stems «sin master»: la suma de todos los stems coincide con la mezcla sin master (error < -60 dB); el sidechain bombea igual aunque el bombo no suene en ese stem. |
+| `T-025` | Interfaz por pestañas y guía | `pendiente` | `codex` | Pestañas Crear / Arreglo / En vivo / Exportar / Biblioteca (accesibles, por teclado, recuerdan la última), transporte siempre visible y guía corta de 3–4 pasos la primera vez (descartable). |
+| `T-026` | Deshacer / rehacer | `pendiente` | `codex` | Ctrl+Z / Ctrl+Shift+Z (y Ctrl+Y) y botones para ediciones de secuenciador, controles, mapa de canción y Generar; historial de 100 pasos; pruebas del hook puro. |
+| `T-027` | Visualizador | `pendiente` | `codex` | Espectro/onda en vivo desde un `AnalyserNode` del maestro, a 60 fps sin bloquear, respeta `prefers-reduced-motion`, botón de pantalla completa para actuar. |
+| `T-028` | Enlace con mapa editado | `hecho` | `codex` | El enlace compartido incluye el mapa editado comprimido (`CompressionStream` deflate-raw + base64url) cuando existe; enlaces viejos siguen funcionando; pruebas de ida y vuelta. |
+| `T-029` | Aviso de nueva versión | `hecho` | `codex` | Cuando hay una versión nueva publicada, un aviso «Nueva versión disponible · Actualizar» recarga con el service worker nuevo. |
+| `T-030` | Controlador MIDI | `hecho` | `codex` | Web MIDI: pads/notas disparan secciones, un CC controla el filtro DJ, aprender asignación; módulo puro probado. |
+| `T-031` | Pruebas E2E | `pendiente` | `codex` | Playwright con el Chrome instalado: generar, editar mapa, deshacer, biblioteca, exportar WAV/MIDI/stems, enlace compartido; `npm run e2e` en verde. |
+| `T-032` | Interfaz en inglés | `pendiente` | `codex` | Selector Español/English que recuerda la elección y detecta el idioma del navegador; todos los textos y etiquetas ARIA traducidos. |
+| `T-033` | Tomas y capas reales | `hecho` | `claude` | Segunda toma y capa suave para los instrumentos afinados principales (con permiso de descarga). |
+| `T-034` | Demo por género y niveles | `hecho` | `claude` | WAV de muestra con los 13 géneros para escuchar y ajuste de niveles atípicos. |

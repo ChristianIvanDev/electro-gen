@@ -6,7 +6,6 @@ const CACHE = 'electro-gen-v1'
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', './manifest.webmanifest', './favicon.svg', './icon-192.png'])))
-  self.skipWaiting()
 })
 
 self.addEventListener('activate', (event) => {
@@ -20,6 +19,10 @@ self.addEventListener('activate', (event) => {
 
 // La página manda las URL que ya cargó antes de que este worker la controlara.
 self.addEventListener('message', (event) => {
+  if (event.data?.type === 'SKIP_WAITING') {
+    event.waitUntil(self.skipWaiting())
+    return
+  }
   const urls = event.data && event.data.type === 'cache-urls' ? event.data.urls : null
   if (!Array.isArray(urls)) return
   const own = urls.filter((u) => typeof u === 'string' && new URL(u).origin === self.location.origin)

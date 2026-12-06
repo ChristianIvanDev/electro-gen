@@ -26,6 +26,13 @@ const GROUPS = {
   upright: ['ubass-28', 'ubass-31', 'ubass-34', 'ubass-38', 'ubass-42', 'ubass-45', 'ubass-49'],
   strings: ['strings-48', 'strings-52', 'strings-55', 'strings-59', 'strings-62', 'strings-66', 'strings-69', 'strings-72', 'strings-76', 'strings-79'],
   trombone: ['brass-tbn-41', 'brass-tbn-46', 'brass-tbn-53', 'brass-tbn-58', 'brass-tbn-62'],
+  pianoSoft: ['piano-s-48', 'piano-s-52', 'piano-s-56', 'piano-s-60', 'piano-s-64', 'piano-s-68', 'piano-s-72'],
+  vibesSoft: ['vibes-s-48', 'vibes-s-52', 'vibes-s-55', 'vibes-s-59', 'vibes-s-62', 'vibes-s-65', 'vibes-s-69', 'vibes-s-72'],
+  saxSoft: ['sax-s-58', 'sax-s-60', 'sax-s-64', 'sax-s-66', 'sax-s-70', 'sax-s-72', 'sax-s-76'],
+  stringsSoft: ['strings-s-48', 'strings-s-52', 'strings-s-55', 'strings-s-59', 'strings-s-62', 'strings-s-66', 'strings-s-69', 'strings-s-72', 'strings-s-76', 'strings-s-79'],
+  uprightB: ['ubass-b-28', 'ubass-b-31', 'ubass-b-34', 'ubass-b-38', 'ubass-b-42', 'ubass-b-45', 'ubass-b-49'],
+  tromboneB: ['brass-tbn-b-41', 'brass-tbn-b-46', 'brass-tbn-b-53', 'brass-tbn-b-58', 'brass-tbn-b-62'],
+  trumpetB: ['brass-tpt-b-53', 'brass-tpt-b-57', 'brass-tpt-b-60', 'brass-tpt-b-63', 'brass-tpt-b-65', 'brass-tpt-b-67', 'brass-tpt-b-70', 'brass-tpt-b-74', 'brass-tpt-b-77', 'brass-tpt-b-81', 'brass-tpt-b-84'],
   trumpet: ['brass-tpt-53', 'brass-tpt-57', 'brass-tpt-60', 'brass-tpt-63', 'brass-tpt-65', 'brass-tpt-67', 'brass-tpt-70', 'brass-tpt-74', 'brass-tpt-77', 'brass-tpt-81', 'brass-tpt-84'],
 } as const
 
@@ -41,6 +48,13 @@ export const PITCHED = {
   strings: [48, 52, 55, 59, 62, 66, 69, 72, 76, 79],
   trombone: [41, 46, 53, 58, 62],
   trumpet: [53, 57, 60, 63, 65, 67, 70, 74, 77, 81, 84],
+  pianoSoft: [48, 52, 56, 60, 64, 68, 72],
+  vibesSoft: [48, 52, 55, 59, 62, 65, 69, 72],
+  saxSoft: [58, 60, 64, 66, 70, 72, 76],
+  stringsSoft: [48, 52, 55, 59, 62, 66, 69, 72, 76, 79],
+  uprightB: [28, 31, 34, 38, 42, 45, 49],
+  tromboneB: [41, 46, 53, 58, 62],
+  trumpetB: [53, 57, 60, 63, 65, 67, 70, 74, 77, 81, 84],
 } as const
 
 export type PitchedGroup = keyof typeof PITCHED
@@ -116,12 +130,43 @@ export function sampleAt(group: SampleGroup, index: number): AudioBuffer | null 
   return bank.get(list[((index % list.length) + list.length) % list.length]) ?? null
 }
 
-/** Muestra más cercana de un instrumento afinado y la velocidad para afinarla. */
-export function pitchedSample(group: PitchedGroup, midi: number): { buffer: AudioBuffer; rate: number } | null {
+/** Capa suave (para golpes flojos) y segunda toma (alterna para que las notas repetidas no suenen clonadas). */
+const VARIANTS: Partial<Record<PitchedGroup, { soft?: PitchedGroup; alt?: PitchedGroup }>> = {
+  piano: { soft: 'pianoSoft' },
+  vibes: { soft: 'vibesSoft' },
+  sax: { soft: 'saxSoft' },
+  strings: { soft: 'stringsSoft' },
+  upright: { alt: 'uprightB' },
+  trombone: { alt: 'tromboneB' },
+  trumpet: { alt: 'trumpetB' },
+}
+
+/** Por debajo de esta velocidad (0..1) se usa la capa suave: el motor manda 0.72 sin acento y 0.9+ con acento. */
+export const SOFT_VELOCITY = 0.8
+
+function nearestIn(group: PitchedGroup, midi: number): { buffer: AudioBuffer; rate: number } | null {
   if (!bank) return null
   const names = GROUPS[group]
   const hit = nearestPitched(PITCHED[group], names.map((n) => bank!.has(n)), midi)
   return hit ? { buffer: bank.get(names[hit.index])!, rate: hit.rate } : null
+}
+
+/** Variante que toca: capa suave si `vel` es baja, segunda toma si `random` >= 0.5, si no la principal. */
+export function pickVariant(group: PitchedGroup, vel: number, random: number): PitchedGroup {
+  const v = VARIANTS[group]
+  if (v?.soft && vel < SOFT_VELOCITY) return v.soft
+  if (v?.alt && random >= 0.5) return v.alt
+  return group
+}
+
+/**
+ * Muestra más cercana de un instrumento afinado y la velocidad para afinarla. Con `vel` y
+ * `random` (determinista, p. ej. `hitRandom`) elige capa suave o segunda toma; si esa variante
+ * no cargó, usa la principal.
+ */
+export function pitchedSample(group: PitchedGroup, midi: number, vel = 1, random = 0): { buffer: AudioBuffer; rate: number } | null {
+  const variant = pickVariant(group, vel, random)
+  return (variant !== group ? nearestIn(variant, midi) : null) ?? nearestIn(group, midi)
 }
 
 /** Muestra de piano más cercana a la nota y la velocidad de reproducción para afinarla. */
