@@ -10,10 +10,47 @@
   background: #0b0b0f;
 }
 
+html {
+  -webkit-tap-highlight-color: transparent;
+  overflow-x: clip;
+}
+
 body {
   margin: 0;
   min-height: 100vh;
+  min-height: 100dvh;
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
+}
+
+button,
+[role='slider'] {
+  touch-action: manipulation;
+  user-select: none;
+}
+
+button:focus-visible,
+select:focus-visible,
+a:focus-visible,
+[role='slider']:focus-visible {
+  outline: 2px solid var(--accent, #fafafa);
+  outline-offset: 2px;
+}
+
+.sequencer-scroll {
+  scrollbar-color: #3f3f46 transparent;
+  scrollbar-width: thin;
+}
+
+@media (pointer: coarse) {
+  input[type='range'].fader::-webkit-slider-thumb {
+    width: 22px;
+    height: 22px;
+  }
+  input[type='range'].fader::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+  }
 }
 
 /* Deslizadores con aspecto de fader. El color sale de --accent. */

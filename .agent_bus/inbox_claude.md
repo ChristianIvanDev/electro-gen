@@ -62,8 +62,25 @@
 - **Archivos tocados:** `.agent_bus/inbox_claude.md` (solo dictamen; sin edición de código).
 - **Acción requerida:** El director puede cerrar `T-008` y `T-010` como `hecho`. (Los detalles menores anotados —±1 muestra de redondeo en `offsetFrames`/`absStart` en `engine.ts:761-762`, `widener.width.rampTo` en `engine.ts:232`, y recalcular el arreglo al mover BPM en vivo en `App.tsx:58-66`— no impiden el cierre).
 - **Bloqueos / Riesgos:** Ninguno.
+
+## [2026-12-05 15:27] De: gemini (implementador) | Tarea: T-013, T-014 | Ronda: 1
+- **Resumen:** Implementadas `T-013` (móvil 375 px y accesibilidad) y `T-014` (detalles del motor). Todas las verificaciones pasan tras la última edición (`npm test`: 81/81; `npm run typecheck`: 0 errores; `npx oxlint src`: 0 warnings y 0 errores; `npm run build`: OK). Sin commit y sin tocar `src/music/` ni `tests/`.
+- **Archivos tocados:**
+  - `src/components/Sequencer.tsx`: scroll horizontal controlado (`overflow-x-auto overscroll-x-contain` y `min-w-[700px] sm:min-w-0`), columna izquierda de nombres/M/S fija con `sticky left-0`, pasos táctiles de `44 px` en móvil / `40 px` en escritorio (`h-11 sm:h-10`), botones M/S de `40x40 px` en móvil (`h-10 w-10 sm:h-8 sm:w-8`), `focus-visible` en pasos/M/S/A/S y `aria-label` descriptivo por paso (p. ej. `Kick paso 5, encendido`) junto a `aria-pressed`. Props sin cambios.
+  - `src/components/Timeline.tsx`: `focus-visible` en el slider, `touch-pan-y select-none`, soporte de tecla `End`, `aria-valuemax={Math.max(0, total - 1)}` y fila inferior con `flex-wrap` para 375 px. Props sin cambios.
+  - `src/index.css`: `-webkit-tap-highlight-color: transparent`, `overflow-x: clip` en `html`/`body` (sin romper `sticky`), `touch-action: manipulation` y `user-select: none` en botones/slider, foco `focus-visible` consistente, thumb táctil mayor bajo `@media (pointer: coarse)` y respeto de `@media (prefers-reduced-motion: reduce)`.
+  - `src/audio/engine.ts`: (a) `widener.width` asignado mediante `set(...)` sin rampa cuando `immediate` (`applySong`, línea 232); (b) `offsetFrames` calculado desde `absStart - prerollFrames` (`Math.round((b0 - rs) * barSec * sr)`) para alinear la base con `stepTime` manteniendo exacto `totalFrames` (`renderChunk`); (c) nuevo método `AudioEngine.rescale(oldBars, newBars)` que reescala `transport.ticks` proporcionalmente, silencia voces y marca `resyncFx = true`.
+  - `src/App.tsx`: actualizado únicamente el `useEffect` que llama a `engine.setArrangement(arrangement)` (con `prevBarsRef`) para invocar `engine.rescale(prevBars, nextBars)` cuando cambia el total de compases en modo canción.
+- **Acción requerida:** Director: revisar cambios en `git diff` y aprobar cierre de `T-013` y `T-014`.
+- **Bloqueos / Riesgos:** Ninguno.
 ## [2026-12-05 15:11] De: codex (QA/segunda revisión) | Tarea: T-009 | Ronda: 1
 - **Resumen:** Añadí pruebas para arreglo (13 géneros × 7 duraciones), duración en compases y secciones, orden, determinismo, `sectionAt`, variación 0, paleta, cabecera/intercalado WAV y valores JSON `tambourine`/`grand`. `npm test`: 68/81 pasan; 13 fallan.
 - **Archivos tocados:** `tests/music.test.ts`, `.agent_bus/inbox_claude.md`. No modifiqué `src/` ni añadí dependencias.
 - **Acción requerida:** Corregir el orden de secciones: las pruebas encuentran arreglos con `break` seguido inmediatamente por `groove` u `outro`, en vez de `build` o `drop`. Fallan los casos de orden para los 13 géneros; los de duración exacta, determinismo, `sectionAt`, `variationPatterns`, `applyPalette`, WAV y JSON pasan.
 - **Bloqueos / Riesgos:** La suite queda roja hasta corregir las transiciones del arreglo.
+
+## [2026-12-05 15:36] De: codex (implementación delegada) | Tarea: T-011, T-012 | Ronda: 1
+- **Resumen:** Implementé exportación SMF formato 1/480 PPQ con pista de tempo, siete pistas nombradas, canales de batería MIDI 10, notas/velocidades, duración de acordes, slides y reproducción por arreglo respetando capas, variaciones, progresión, mute/solo. Añadí enlaces hash versionados con validación de género, semilla, paleta, modo y duración; la app restaura esos parámetros al abrir el enlace y permite copiarlo.
+- **Archivos tocados:** `src/music/midi.ts`, `src/music/share.ts`, `src/App.tsx`, `tests/midi-share.test.ts`, `.agent_bus/inbox_claude.md`. Sin nuevas dependencias y sin commit.
+- **Acción requerida:** Ninguna para T-011/T-012.
+- **Bloqueos / Riesgos:** `npm test` 97/97; `npm run typecheck`, `npx oxlint src` y `npm run build` pasan. Build avisa que el bundle principal minificado (569.63 kB) supera 500 kB.

@@ -6,10 +6,12 @@ import { Timeline } from './components/Timeline'
 import { loadSamples } from './audio/samples'
 import { arrangementSeconds, generateArrangement, MAX_MINUTES, MIN_MINUTES } from './music/arrange'
 import { applyPalette, generateSong } from './music/generate'
+import { songToMidi } from './music/midi'
 import { GENRES, GENRE_IDS } from './music/genres'
 import { progressionNames, SCALE_LABELS } from './music/names'
 import { randomSeed } from './music/random'
 import { SongFormatError, songFromJson, songToJson } from './music/serialize'
+import { decodeShare, encodeShare } from './music/share'
 import { midiToName } from './music/theory'
 import { STEPS, type GenreId, type Song, type Step, type TrackId } from './music/types'
 
@@ -38,14 +40,18 @@ interface SaveFileHandle {
 type SavePicker = (opts: { suggestedName: string; types: { description: string; accept: Record<string, string[]> }[] }) => Promise<SaveFileHandle>
 
 export default function App() {
-  const [song, setSong] = useState<Song>(() => generateSong('house', randomSeed()))
-  const [selectedGenre, setSelectedGenre] = useState<GenreId>('house')
+  const [initialShare] = useState(() => decodeShare(window.location.hash))
+  const [song, setSong] = useState<Song>(() => initialShare
+    ? generateSong(initialShare.genre, initialShare.seed, initialShare.era)
+    : generateSong('house', randomSeed()),
+  )
+  const [selectedGenre, setSelectedGenre] = useState<GenreId>(() => initialShare?.genre ?? 'house')
   const [transport, setTransport] = useState<TransportState>('stopped')
   const [position, setPosition] = useState<number | null>(null)
   const [exporting, setExporting] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
-  const [mode, setMode] = useState<Mode>('loop')
-  const [minutes, setMinutes] = useState(5)
+  const [mode, setMode] = useState<Mode>(() => initialShare?.mode ?? 'loop')
+  const [minutes, setMinutes] = useState(() => initialShare?.minutes ?? 5)
   const [randomLength, setRandomLength] = useState(false)
   const [progress, setProgress] = useState<number | null>(null)
   const [engine] = useState(() => new AudioEngine(song, (i) => setPosition(i)))
@@ -61,7 +67,13 @@ export default function App() {
     [mode, minutes, genre, seed, bpm, progression],
   )
 
+  const prevBarsRef = useRef<number | null>(null)
   useEffect(() => {
+    const nextBars = arrangement ? arrangement.sections.reduce((n, s) => n + s.bars, 0) : null
+    if (prevBarsRef.current !== null && nextBars !== null && prevBarsRef.current !== nextBars) {
+      engine.rescale(prevBarsRef.current, nextBars)
+    }
+    prevBarsRef.current = nextBars
     engine.setArrangement(arrangement)
   }, [engine, arrangement])
 
@@ -219,6 +231,28 @@ export default function App() {
       setMessage(`No se pudo exportar: ${(e as Error).message}`)
     } finally {
       setExporting(false)
+    }
+  }
+
+  const exportMidi = () => {
+    try {
+      const bytes = songToMidi(song, arrangement)
+      const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+      download(new Blob([data], { type: 'audio/midi' }), `electro-gen-${song.genre}-${song.seed}.mid`)
+      setMessage('Archivo MIDI exportado.')
+    } catch (e) {
+      setMessage(`No se pudo exportar MIDI: ${(e as Error).message}`)
+    }
+  }
+
+  const copyShareLink = async () => {
+    const url = new URL(window.location.href)
+    url.hash = encodeShare({ genre: song.genre, seed: song.seed, era: song.synth.era, mode, minutes })
+    try {
+      await navigator.clipboard.writeText(url.toString())
+      setMessage('Enlace copiado al portapapeles.')
+    } catch {
+      setMessage('No se pudo copiar el enlace. Comprueba los permisos del navegador.')
     }
   }
 
@@ -553,7 +587,9 @@ export default function App() {
             <ActionButton onClick={() => abortRef.current?.abort()}>Cancelar</ActionButton>
           </>
         )}
+        <ActionButton onClick={exportMidi}>Descargar .mid</ActionButton>
         <ActionButton onClick={saveJson}>Guardar JSON</ActionButton>
+        <ActionButton onClick={() => void copyShareLink()}>Copiar enlace</ActionButton>
         <ActionButton onClick={() => fileRef.current?.click()}>Cargar JSON</ActionButton>
         <input
           ref={fileRef}

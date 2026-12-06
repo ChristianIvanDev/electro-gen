@@ -35,15 +35,20 @@ interface Props {
 
 export function Sequencer({ song, accent, playStep, onStepChange, onToggle, onVolume }: Props) {
   return (
-    <div className="flex flex-col gap-2" style={{ ['--accent' as string]: accent }}>
+    <div
+      className="sequencer-scroll flex flex-col gap-2 overflow-x-auto overscroll-x-contain rounded-xl pb-1"
+      style={{ ['--accent' as string]: accent }}
+      role="region"
+      aria-label="Secuenciador por pasos"
+    >
       {TRACK_IDS.map((id) => {
         const track = song.tracks[id]
         const melodic = MELODIC.includes(id)
         return (
-          <div key={id} className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-2 sm:p-3">
+          <div key={id} className="min-w-[700px] rounded-xl border border-zinc-800 bg-zinc-900/60 p-2 sm:min-w-0 sm:p-3">
             <div className="flex items-center gap-2 sm:gap-3">
-              <div className="flex w-32 shrink-0 items-center gap-1.5 lg:w-52">
-                <span className="w-14 shrink-0 truncate text-sm font-semibold text-zinc-100" title={HINTS[id]}>
+              <div className="sticky left-0 z-10 -my-2 -ml-2 flex w-[152px] shrink-0 items-center gap-1.5 rounded-l-xl border-r border-zinc-800/80 bg-zinc-900/95 py-2 pr-2 pl-2 backdrop-blur-xs sm:static sm:my-0 sm:ml-0 sm:w-36 sm:rounded-none sm:border-r-0 sm:bg-transparent sm:p-0 sm:backdrop-blur-none lg:w-52">
+                <span className="w-11 shrink-0 truncate text-sm font-semibold text-zinc-100 sm:w-14" title={HINTS[id]}>
                   {LABELS[id]}
                 </span>
                 <ToggleButton
@@ -73,7 +78,7 @@ export function Sequencer({ song, accent, playStep, onStepChange, onToggle, onVo
                   onChange={(e) => onVolume(id, Number(e.target.value))}
                 />
               </div>
-              <div className="grid flex-1 grid-cols-16 gap-1" role="group" aria-label={`Pasos de ${LABELS[id]}`}>
+              <div className="grid min-w-0 flex-1 grid-cols-16 gap-1" role="group" aria-label={`Pasos de ${LABELS[id]}`}>
                 {track.steps.map((step, i) => (
                   <StepCell
                     key={i}
@@ -88,24 +93,24 @@ export function Sequencer({ song, accent, playStep, onStepChange, onToggle, onVo
             </div>
             {melodic && (
               <div className="mt-1.5 flex items-center gap-2 sm:gap-3">
-                <div className="w-32 shrink-0 text-right text-[10px] uppercase tracking-wider text-zinc-500 lg:w-52">
+                <div className="sticky left-0 z-10 -ml-2 w-[152px] shrink-0 border-r border-zinc-800/80 bg-zinc-900/95 pr-2 pl-2 text-right text-[10px] uppercase tracking-wider text-zinc-500 backdrop-blur-xs sm:static sm:ml-0 sm:w-36 sm:border-r-0 sm:bg-transparent sm:p-0 sm:backdrop-blur-none lg:w-52">
                   acento · slide
                 </div>
-                <div className="grid flex-1 grid-cols-16 gap-1">
+                <div className="grid min-w-0 flex-1 grid-cols-16 gap-1">
                   {track.steps.map((step, i) => (
                     <div key={i} className="flex gap-0.5">
                       <MiniToggle
                         on={step.accent}
                         disabled={!step.on}
                         label="A"
-                        title={`Acento en paso ${i + 1}`}
+                        title={`${LABELS[id]} paso ${i + 1}: acento`}
                         onClick={() => onStepChange(id, i, { accent: !step.accent })}
                       />
                       <MiniToggle
                         on={step.slide}
                         disabled={!step.on}
                         label="S"
-                        title={`Slide en paso ${i + 1}`}
+                        title={`${LABELS[id]} paso ${i + 1}: slide`}
                         onClick={() => onStepChange(id, i, { slide: !step.slide })}
                       />
                     </div>
@@ -153,15 +158,24 @@ function StepCell({
     onChange({ degree: Math.max(-7, Math.min(14, step.degree + delta)) })
   }
 
+  const details: string[] = []
+  if (step.on) {
+    if (id === 'hats') details.push(step.degree === 1 ? 'abierto' : 'cerrado')
+    else if (pitched && step.degree !== 0) details.push(`grado ${step.degree}`)
+    if (step.accent) details.push('acento')
+    if (step.slide) details.push('slide')
+  }
+  const ariaLabel = `${LABELS[id]} paso ${index + 1}, ${step.on ? 'encendido' : 'apagado'}${details.length ? `, ${details.join(', ')}` : ''}`
+
   return (
     <button
       type="button"
       onClick={handleClick}
       onWheel={handleWheel}
       aria-pressed={step.on}
-      aria-label={`Paso ${index + 1}${step.on ? ', activo' : ''}${step.accent ? ', acento' : ''}`}
+      aria-label={ariaLabel}
       className={[
-        'relative h-9 min-w-0 rounded-md border text-[10px] font-bold tabular-nums transition-[background-color,transform,box-shadow] duration-100 ease-out sm:h-10',
+        'relative h-11 min-w-0 rounded-md border text-[10px] font-bold tabular-nums transition-[background-color,transform,box-shadow] duration-100 ease-out sm:h-10',
         'active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]',
         step.on
           ? 'border-transparent bg-[var(--accent)] text-zinc-950'
@@ -199,7 +213,8 @@ function ToggleButton({
       title={title}
       aria-label={title}
       className={[
-        'h-7 w-7 shrink-0 rounded-md border text-xs font-bold transition-colors duration-100',
+        'h-10 w-10 shrink-0 rounded-md border text-xs font-bold transition-colors duration-100 sm:h-8 sm:w-8',
+        'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]',
         active ? activeClass : 'border-zinc-700 bg-zinc-800 text-zinc-400 hover:text-zinc-100',
       ].join(' ')}
     >
@@ -230,7 +245,8 @@ function MiniToggle({
       title={title}
       aria-label={title}
       className={[
-        'h-5 min-w-0 flex-1 rounded text-[9px] font-bold transition-colors duration-100',
+        'h-7 min-w-0 flex-1 rounded text-[9px] font-bold transition-colors duration-100 sm:h-5',
+        'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]',
         disabled ? 'cursor-default bg-zinc-900 text-zinc-700' : on ? 'bg-zinc-100 text-zinc-900' : 'bg-zinc-800 text-zinc-500 hover:text-zinc-200',
       ].join(' ')}
     >

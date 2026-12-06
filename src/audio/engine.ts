@@ -221,7 +221,7 @@ function applySong(rig: Rig, song: Song, transport: ReturnType<typeof Tone.getTr
   }
 
   // En un render (immediate) los envíos deben valer lo correcto desde la primera muestra.
-  const set = (p: Tone.Param<'gain'> | Tone.Param<'time'>, v: number) => {
+  const set = (p: Tone.Param<'gain'> | Tone.Param<'time'> | Tone.Signal<'normalRange'>, v: number) => {
     if (immediate) p.value = v
     else p.rampTo(v, 0.05)
   }
@@ -229,7 +229,7 @@ function applySong(rig: Rig, song: Song, transport: ReturnType<typeof Tone.getTr
   set(rig.delayIn.gain, s.delay * 0.8)
   set(rig.delay.delayTime, (60 / song.bpm) * 0.75) // corchea con puntillo
   rig.chorus.wet.value = s.chordSound === 'juno' ? 0.65 : s.chordSound === 'rhodes' ? 0.35 : 0.15
-  rig.widener.width.rampTo(s.era === 'modern' ? 0.68 : 0.5, 0.05)
+  set(rig.widener.width, s.era === 'modern' ? 0.68 : 0.5)
 
   for (const id of TRACK_IDS) {
     // Mute/solo con el propio fader (los envíos son post-fader, así que también callan).
@@ -592,6 +592,22 @@ export class AudioEngine {
     this.ending = false
   }
 
+  /** Reajusta la posición del transporte proporcionalmente cuando cambia el total de compases (p. ej. al mover BPM). */
+  rescale(oldBars: number, newBars: number) {
+    if (oldBars <= 0 || newBars <= 0 || oldBars === newBars) return
+    const transport = Tone.getTransport()
+    if (transport.ticks <= 0) return
+    const oldTotal = oldBars * transport.PPQ * 4
+    const newTotal = newBars * transport.PPQ * 4
+    // Ajustado a la semicorchea más cercana para que el siguiente paso caiga en la rejilla.
+    const sixteenthTicks = transport.PPQ / 4
+    const scaled = Math.round(((transport.ticks / oldTotal) * newTotal) / sixteenthTicks) * sixteenthTicks
+    transport.ticks = Math.min(Math.max(0, newTotal - 1), Math.max(0, scaled))
+    if (this.rig) silenceVoices(this.rig)
+    this.resyncFx = true
+    this.ending = false
+  }
+
   /** Debe llamarse desde un gesto del usuario (clic) para cumplir la política de autoplay. */
   async play() {
     const token = ++this.playToken
@@ -758,8 +774,9 @@ export async function renderSongWav(song: Song, arr: Arrangement, opts: SongRend
     const b1 = Math.min(totalBars, b0 + CHUNK_BARS)
     const last = b1 === totalBars
     const rs = Math.max(0, b0 - PREROLL_BARS)
-    const offsetFrames = Math.round(rs * barSec * sr)
     const absStart = Math.round(b0 * barSec * sr)
+    const prerollFrames = Math.round((b0 - rs) * barSec * sr)
+    const offsetFrames = absStart - prerollFrames
     const absEnd = last ? totalFrames : Math.round(b1 * barSec * sr)
     const renderFrames = absEnd - offsetFrames + (last ? 0 : xf)
     let first = true
