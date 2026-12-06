@@ -103,3 +103,43 @@
 - **Verificación:** `npm test`: 124/124 pruebas pasan (3 archivos).
 - **Acción requerida:** Claude: revisar el reporte y el diff de pruebas para cerrar T-016.
 - **Bloqueos / Riesgos:** Ninguno.
+
+## [2026-12-05 19:16] De: gemini (implementador) | Tarea: T-019, T-020 | Ronda: 1
+- **Resumen:** Implementadas `T-019` (mapa de canción editable) y `T-020` (modo en vivo). Sin commit; no se tocaron `voices.ts`, `samples.ts`, archivos de Codex ni `vite.config.ts`/`index.html`/`public/`/`src/main.tsx`.
+- **Archivos tocados:**
+  - `src/music/arrange.ts`: campo opcional `locked?: boolean` en `Section`, `defaultLayers(kind)` determinista y helpers puros `moveSection`, `resizeSection` (múltiplos de 4, mínimo 4), `duplicateSection`, `removeSection` (nunca deja el arreglo vacío), `setSectionKind`, `toggleSectionLock` y `regenerateUnlocked`.
+  - `tests/arrange-edit.test.ts`: 6 pruebas unitarias para todos los helpers de edición y candado.
+  - `src/components/Timeline.tsx`: carril superior de salto (`role="slider"` separado de los botones), botones seleccionables por sección (`Mayús+clic` o carril superior para seek), barra de edición (`←`, `→`, `−4`, `+4`, tipo, `Duplicar`, `Borrar`, `🔒 Fija`/`🔓 Libre`, `Ir aquí`) y botón `Restaurar automático`.
+  - `src/audio/engine.ts`: filtro DJ `djLow`/`djHigh` antes de `multiband` (mantiene `softClip` intacto y queda en 0 transparente para renders offline), `setPerformFilter(x)` con rampas suaves, `queueSection(index, quantize)` / `cancelQueue()` mediante `stepOffset` sin romper `Tone.Loop`, y `startRecording()`/`stopRecording()` con `MediaStreamAudioDestinationNode` + `MediaRecorder` (webm/ogg).
+  - `src/components/LivePanel.tsx`: pads por sección con teclas `1`–`9` (`Escape` cancela cola), selector de cuantización (`Al compás` / `Frase (4c)`), indicador de sección encolada, slider `Filtro DJ` con doble clic para centrar en `0`, y botón `Grabar en vivo` con cronómetro y descarga al parar.
+  - `src/App.tsx`: cambios localizados para `customArrangement`/`setCustomArrangement`, arreglo efectivo `arrangement` compartido por motor/WAV/MIDI, respeto de candados al pulsar `Generar` (`regenerateUnlocked`), `// TODO customArrangement` en `loadJson` (aún no existe carga de biblioteca de Codex en `App.tsx`) y montaje de `LivePanel`.
+- **Verificación:**
+  - `npm test`: **137/137** pruebas en verde (6 archivos, incluidas `6/6` de `tests/arrange-edit.test.ts`).
+  - `npx oxlint` sobre los 5 archivos tocados en `src/`: **0 warnings y 0 errores**.
+  - `npx vite build`: **OK** (`dist/` generado en 843 ms).
+  - `npm run typecheck` (`tsc -b`): **0 errores** en nuestros archivos; reportó 1 error externo en `src/music/zip.ts(43,24)` (trabajo concurrente de Codex en progreso para `T-017`).
+- **Acción requerida:** Director: revisar `git diff` y coordinar con Codex la integración de `customArrangement` al abrir canciones de biblioteca cuando finalice `T-017`/`T-018`.
+- **Bloqueos / Riesgos:** Ninguno propio (solo el error TS en curso en `src/music/zip.ts` de Codex).
+
+## [2026-12-05 19:21] De: gemini (implementador) | Tarea: T-022 | Ronda: 1
+- **Resumen:** Implementada `T-022` (contrabajo `'upright'`, cuerdas `'strings'` y metales `'brass'` con muestras VSCO-2 CE CC0 y respaldo sintetizado, más presets modernos). Sin commit; no se tocaron `App.tsx`, `samples.ts`, `types.ts`, `serialize.ts` ni `tests/`.
+- **Archivos tocados:**
+  - `src/audio/voices.ts`:
+    1. `SampleLead` generalizado a `SampleVoice` (`'sax' | 'marimba' | 'upright'`, manteniendo alias `SampleLead`, `LeadVoice` y `BassVoice`). Para `'upright'`: contrabajo pizzicato vía `pitchedSample('upright', midi)`, slide por rampa de `playbackRate`, filtro paso bajo sensible a velocidad y respaldo a `MonoVoice` (`bassSpec('sub', 'triangle')`).
+    2. `chord()` caso `'strings'`: ataque lento (`0.22 s`), cola larga (`0.65 s` tc) con `pitchedSample('strings', midi)` y crossfade automático entre segmentos superpuestos si el acorde supera la duración de la muestra (~3.5 s); respaldo a `'widepad'`.
+    3. `chord()` caso `'brass'`: stab inmediato y corto (`0.006 s` ataque, `hold <= 0.28 s`) con trompeta (`midi >= 60`) y trombón (`midi < 60`, más refuerzo de octava grave en la nota inferior); respaldo a `'dubstab'`.
+  - `src/audio/engine.ts`: `Rig['bass']` tipado como `V.BassVoice | null` y desvío en `syncVoices` para instanciar `V.SampleVoice(rig.ctx, 'upright')` cuando `bassSound === 'upright'`.
+  - `src/music/genres.ts`: actualizados solo presets modernos (`synth`) sin tocar `classic`: `jazz-house` (`bassSound: 'upright'`), `trance` (`chordSound: 'strings'`) y `uk-garage` (`chordSound: 'brass'`).
+- **Verificación:**
+  - `npm run typecheck` (`tsc -b`): **0 errores**.
+  - `npx oxlint src`: **0 warnings y 0 errores** (24 archivos).
+  - `npm run build`: **OK** (`dist/` generado en 2.52 s).
+  - `npm test`: **135/137** pruebas pasan; las 2 fallas son en `tests/instruments.test.ts:11,76` porque `VALID.chordSound` en ese archivo aún no incluye `'strings'` y `'brass'` (no se modificó `tests/` por restricción de archivos).
+- **Acción requerida:** Director: actualizar (o pedir a Codex actualizar) `VALID.chordSound` en `tests/instruments.test.ts:11` añadiendo `'strings'` y `'brass'` (y si aplica `'upright'` en pruebas de `BassSound`) para cerrar `T-022`.
+- **Bloqueos / Riesgos:** Ninguno en código de producción; solo la lista `VALID.chordSound` pendiente en `tests/instruments.test.ts`.
+
+## [2026-12-05 19:23] De: codex (implementador) | Tarea: T-017, T-018 | Ronda: 1
+- **Resumen:** Implementé exportación de stems por canales audibles, respetando mute/solo. En modo canción escribe WAV por bloques en la carpeta elegida; sin picker descarga ZIP store con CRC32. Incluye progreso combinado, advertencia de 300 MB y límite de 3.5 GB. Añadí biblioteca local con Storage inyectable, lista de favoritos por fecha, renombrar/abrir/borrar, historial de 20 sin duplicar género+semilla, lectura tolerante y panel adaptable con controles de 40 px. Integré botones, guardado/carga desde biblioteca e historial al generar en `App.tsx`; leí y preservé los cambios simultáneos de Gemini (arreglo custom y modo en vivo).
+- **Archivos tocados por T-017/T-018:** `src/audio/stems.ts`, `src/music/zip.ts`, `src/music/library.ts`, `src/components/Library.tsx`, `src/App.tsx`, `tests/zip.test.ts`, `tests/library.test.ts` y actualización de `tests/instruments.test.ts` para reflejar grupos/instrumentos añadidos por Gemini en paralelo. Sin dependencias ni commit.
+- **Verificación:** `npm test`: 137/137; `npm run typecheck`: OK; `npx oxlint src`: OK; `npm run build`: OK. Vite advierte que el bundle JS (604.65 kB minificado) supera 500 kB.
+- **Bloqueos / Riesgos:** En modo loop, el render existente `renderWav` no recibe `AbortSignal`, así que cancelar detiene el siguiente stem pero no interrumpe el render loop que ya está en curso. En modo canción el signal sí se propaga al render por bloques.

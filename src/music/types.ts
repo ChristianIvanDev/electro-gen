@@ -54,8 +54,8 @@ export type ChordSize = 3 | 4 | 5
 export type DrumKit = 'modern' | '909' | '808' | '707' | 'gabber'
 export type ClapSound = 'clap' | 'snare' | 'rim'
 export type PercSound = 'shaker' | 'conga' | 'cowbell' | 'rim' | 'tom' | 'tambourine' | 'bongo' | 'woodblock' | 'triangle'
-export type BassSound = 'fm' | 'growl' | 'acid303' | 'sub' | 'reese' | 'organ' | 'rolling' | 'wobble' | 'rumble'
-export type ChordSound = 'widepad' | 'vocal' | 'futurepluck' | 'juno' | 'rhodes' | 'organ' | 'piano' | 'grand' | 'vibes' | 'marimba' | 'supersaw' | 'dubstab' | 'hoover' | 'pluck'
+export type BassSound = 'fm' | 'growl' | 'acid303' | 'sub' | 'reese' | 'organ' | 'rolling' | 'wobble' | 'rumble' | 'upright'
+export type ChordSound = 'widepad' | 'vocal' | 'futurepluck' | 'juno' | 'rhodes' | 'organ' | 'piano' | 'grand' | 'vibes' | 'marimba' | 'strings' | 'brass' | 'supersaw' | 'dubstab' | 'hoover' | 'pluck'
 export type LeadSound = 'pluck' | 'acid' | 'supersaw' | 'bell' | 'hoover' | 'sine' | 'sax' | 'marimba'
 
 /** Paleta: moderna (capas, estéreo, procesado) o clásica (máquinas analógicas de los 80/90). */

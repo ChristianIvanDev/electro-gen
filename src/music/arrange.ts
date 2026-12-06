@@ -22,6 +22,8 @@ export interface Section {
   fill: boolean
   /** Barrido del filtro de los sintes: sube (tensión), baja (salida) o fijo. */
   sweep: 'none' | 'up' | 'down'
+  /** Si es true, la sección se conserva al regenerar partes desbloqueadas. */
+  locked?: boolean
 }
 
 export interface Arrangement {
@@ -246,9 +248,139 @@ export function fillSteps(): Step[] {
   return emptySteps().map((_, i) => ({ on: i < 8 ? i % 2 === 0 : true, accent: i >= 12, slide: false, degree: 0 }))
 }
 
+/** Capas por defecto deterministas para un tipo de sección (usado al editar el mapa). */
+export function defaultLayers(kind: SectionKind): TrackId[] {
+  switch (kind) {
+    case 'intro':
+      return ['kick', 'hats', 'perc']
+    case 'groove':
+      return [...DRUMS, 'bass']
+    case 'build':
+      return ['kick', 'clap', 'hats', 'perc', 'chords']
+    case 'drop':
+      return [...TRACK_IDS]
+    case 'break':
+      return ['chords', 'lead']
+    case 'outro':
+      return ['kick', 'clap', 'hats', 'perc']
+  }
+}
+
+function cloneSection(s: Section): Section {
+  return { ...s, layers: [...s.layers], progression: [...s.progression] }
+}
+
+/** Mueve una sección de `from` a `to` devolviendo un nuevo arreglo. */
+export function moveSection(arr: Arrangement, from: number, to: number): Arrangement {
+  const len = arr.sections.length
+  if (from === to || from < 0 || from >= len || to < 0 || to >= len) return arr
+  const sections = arr.sections.map(cloneSection)
+  const [moved] = sections.splice(from, 1)
+  sections.splice(to, 0, moved)
+  return { ...arr, sections }
+}
+
+/** Ajusta la duración de una sección a un múltiplo de 4 compases (mínimo 4). */
+export function resizeSection(arr: Arrangement, index: number, bars: number): Arrangement {
+  if (index < 0 || index >= arr.sections.length || !Number.isFinite(bars)) return arr
+  const snapped = Math.max(4, Math.round(bars / 4) * 4)
+  const sections = arr.sections.map((s, i) => (i === index ? { ...cloneSection(s), bars: snapped } : cloneSection(s)))
+  return { ...arr, sections }
+}
+
+/** Duplica la sección `index` justo a continuación. */
+export function duplicateSection(arr: Arrangement, index: number): Arrangement {
+  if (index < 0 || index >= arr.sections.length) return arr
+  const sections = arr.sections.map(cloneSection)
+  sections.splice(index + 1, 0, cloneSection(sections[index]))
+  return { ...arr, sections }
+}
+
+/** Elimina la sección `index`, evitando dejar el arreglo vacío. */
+export function removeSection(arr: Arrangement, index: number): Arrangement {
+  if (arr.sections.length <= 1 || index < 0 || index >= arr.sections.length) return arr
+  const sections = arr.sections.filter((_, i) => i !== index).map(cloneSection)
+  return { ...arr, sections }
+}
+
+/** Cambia el tipo de una sección y recalcula sus capas por defecto de forma determinista. */
+export function setSectionKind(arr: Arrangement, index: number, kind: SectionKind): Arrangement {
+  if (index < 0 || index >= arr.sections.length) return arr
+  const sweep: Section['sweep'] = kind === 'build' || kind === 'break' ? 'up' : kind === 'outro' ? 'down' : 'none'
+  const fill = kind === 'build'
+  const sections = arr.sections.map((s, i) =>
+    i === index ? { ...cloneSection(s), kind, layers: defaultLayers(kind), sweep, fill } : cloneSection(s),
+  )
+  return { ...arr, sections }
+}
+
+/** Alterna el candado (`locked`) de la sección `index`. */
+export function toggleSectionLock(arr: Arrangement, index: number): Arrangement {
+  if (index < 0 || index >= arr.sections.length) return arr
+  const sections = arr.sections.map((s, i) => (i === index ? { ...cloneSection(s), locked: !s.locked } : cloneSection(s)))
+  return { ...arr, sections }
+}
+
+/**
+ * Regenera el arreglo conservando intactas las secciones bloqueadas (`locked` o `sec.locked`).
+ */
+export function regenerateUnlocked(song: Song, minutes: number, arr: Arrangement, locked?: Set<number>): Arrangement {
+  const isLocked = (i: number) => (locked ? locked.has(i) : Boolean(arr.sections[i]?.locked))
+  if (arr.sections.length > 0 && arr.sections.every((_, i) => isLocked(i))) {
+    return { ...arr, sections: arr.sections.map((s) => ({ ...cloneSection(s), locked: true })) }
+  }
+  const fresh = generateArrangement(song, minutes)
+  const limit = Math.max(arr.sections.length, fresh.sections.length)
+  const sections: Section[] = []
+  for (let i = 0; i < limit; i++) {
+    if (i < arr.sections.length && isLocked(i)) {
+      sections.push({ ...cloneSection(arr.sections[i]), locked: true })
+    } else if (i < fresh.sections.length) {
+      sections.push({ ...cloneSection(fresh.sections[i]), locked: false })
+    }
+  }
+  return { minutes: fresh.minutes, sections: sections.length ? sections : fresh.sections }
+}
+
 /** Lista legible para mostrar o depurar: "Intro 16 · Drop 32 · …". */
 export function describeArrangement(arr: Arrangement): string {
   return arr.sections.map((s) => `${SECTION_LABELS[s.kind]} ${s.bars}`).join(' · ')
 }
 
 export const STEPS_PER_BAR = STEPS
+
+/**
+ * Valida un arreglo leído de JSON o de localStorage. Devuelve null si algo no cuadra
+ * (tipo de sección, compases, capas, progresión), para no romper el motor con datos viejos o corruptos.
+ */
+export function parseArrangement(raw: unknown): Arrangement | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as { minutes?: unknown; sections?: unknown }
+  if (!Array.isArray(r.sections) || !r.sections.length || r.sections.length > 400) return null
+  const kinds = Object.keys(SECTION_LABELS) as SectionKind[]
+  const sections: Section[] = []
+  for (const item of r.sections as unknown[]) {
+    if (!item || typeof item !== 'object') return null
+    const s = item as Record<string, unknown>
+    const kind = s.kind as SectionKind
+    const bars = s.bars
+    if (!kinds.includes(kind) || typeof bars !== 'number' || !Number.isInteger(bars) || bars < 4 || bars > 1024 || bars % 4 !== 0) return null
+    const layers = Array.isArray(s.layers) ? (s.layers.filter((l) => (TRACK_IDS as readonly unknown[]).includes(l)) as TrackId[]) : []
+    const progression = Array.isArray(s.progression) && s.progression.length && s.progression.every((d) => Number.isInteger(d) && (d as number) >= 0 && (d as number) < 7)
+      ? (s.progression as number[]).slice(0, BARS)
+      : null
+    if (!progression) return null
+    sections.push({
+      kind,
+      bars,
+      layers,
+      variation: typeof s.variation === 'number' && Number.isInteger(s.variation) && s.variation >= 0 ? s.variation : 0,
+      progression,
+      fill: s.fill === true,
+      sweep: s.sweep === 'up' || s.sweep === 'down' ? s.sweep : 'none',
+      ...(s.locked === true ? { locked: true } : {}),
+    })
+  }
+  const minutes = typeof r.minutes === 'number' && Number.isFinite(r.minutes) ? Math.min(MAX_MINUTES, Math.max(MIN_MINUTES, r.minutes)) : MIN_MINUTES
+  return { minutes, sections }
+}

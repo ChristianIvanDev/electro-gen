@@ -1,0 +1,16 @@
+{
+  "name": "electro-gen · generador de música electrónica",
+  "short_name": "electro-gen",
+  "description": "Genera canciones electrónicas completas de 1 a 60 minutos, en el navegador y gratis.",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

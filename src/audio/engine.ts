@@ -1,4 +1,5 @@
 import * as Tone from 'tone'
+import { RENDER_SR, songRenderFrames } from './frames'
 import { arrangementBars, fillSteps, sectionAt, sectionStarts, variationPatterns, type Arrangement, type Section, type SectionPosition } from '../music/arrange'
 import { isAudible } from '../music/generate'
 import { chordMidi, degreeToMidi, midiToFreq } from '../music/theory'
@@ -30,6 +31,10 @@ interface Rig {
   delayIn: Tone.Gain
   delay: Tone.FeedbackDelay
   chorus: Tone.Chorus
+  /** Filtro DJ de actuación en vivo (paso bajo / paso alto) antes de la compresión. */
+  djLow: Tone.Filter
+  djHigh: Tone.Filter
+  ceiling: Tone.WaveShaper
   /** Ganancia que "bombea" con el bombo (sidechain). */
   duck: Tone.Gain
   widener: Tone.StereoWidener
@@ -39,7 +44,7 @@ interface Rig {
   fxIn: GainNode
   riser: { src: AudioBufferSourceNode; gain: GainNode } | null
   kickShaper: WaveShaperNode
-  bass: V.MonoVoice | null
+  bass: V.BassVoice | null
   lead: V.LeadVoice | null
   voiceKeys: { bass: string; lead: string }
   openHat: GainNode | null
@@ -77,12 +82,23 @@ function raw(): Raw {
   return Tone.getContext().rawContext as unknown as Raw
 }
 
+/** Curva del techo: identidad hasta KNEE, luego tanh comprimida que nunca pasa de CEIL. */
+export function softClip(x: number): number {
+  const KNEE = 0.85
+  const CEIL = 0.98
+  const a = Math.abs(x)
+  if (a <= KNEE) return x
+  return Math.sign(x) * (KNEE + (CEIL - KNEE) * Math.tanh((a - KNEE) / (CEIL - KNEE)))
+}
+
 function createRig(): Rig {
   const ctx = raw()
   const nodes: Tone.ToneAudioNode[] = []
   const keep = <T extends Tone.ToneAudioNode>(n: T) => (nodes.push(n), n)
 
   const master = keep(new Tone.Gain(Tone.dbToGain(-3)))
+  const djLow = keep(new Tone.Filter({ type: 'lowpass', frequency: 20000, Q: 0.7 }))
+  const djHigh = keep(new Tone.Filter({ type: 'highpass', frequency: 20, Q: 0.7 }))
   // Compresión multibanda suave (estilo "OTT" ligero) + pegamento + limitador.
   const multiband = keep(
     new Tone.MultibandCompressor({
@@ -95,7 +111,10 @@ function createRig(): Rig {
   )
   const glue = keep(new Tone.Compressor({ threshold: -14, ratio: 2.5, attack: 0.02, release: 0.15, knee: 8 }))
   const limiter = keep(new Tone.Limiter(-0.8))
-  master.chain(multiband, glue, limiter, Tone.getDestination())
+  // Techo de seguridad: el limitador de Tone es un compresor rápido y deja pasar picos.
+  // Lineal hasta 0.85 y curva suave hasta un tope de 0.98: sin clipping digital en el WAV.
+  const ceiling = keep(new Tone.WaveShaper(softClip, 4096))
+  master.chain(djLow, djHigh, multiband, glue, limiter, ceiling, Tone.getDestination())
 
   const duck = keep(new Tone.Gain(1))
   const widener = keep(new Tone.StereoWidener(0.6))
@@ -167,6 +186,9 @@ function createRig(): Rig {
     delayIn,
     delay,
     chorus,
+    djLow,
+    djHigh,
+    ceiling,
     duck,
     widener,
     sweep,
@@ -183,11 +205,39 @@ function createRig(): Rig {
   }
 }
 
+/** Aplica el filtro DJ de actuación (`x` en -1..1: <0 paso bajo, >0 paso alto, 0 transparente). */
+function applyPerformFilter(rig: Rig, x: number) {
+  const v = Math.max(-1, Math.min(1, x))
+  const now = rig.ctx.currentTime
+  const tau = 0.025
+  if (v < -0.005) {
+    const lowFreq = 20000 * Math.pow(120 / 20000, -v)
+    rig.djLow.frequency.setTargetAtTime(lowFreq, now, tau)
+    rig.djLow.Q.setTargetAtTime(0.7 + -v * 2.5, now, tau)
+    rig.djHigh.frequency.setTargetAtTime(20, now, tau)
+    rig.djHigh.Q.setTargetAtTime(0.7, now, tau)
+  } else if (v > 0.005) {
+    const highFreq = 20 * Math.pow(6000 / 20, v)
+    rig.djHigh.frequency.setTargetAtTime(highFreq, now, tau)
+    rig.djHigh.Q.setTargetAtTime(0.7 + v * 2.5, now, tau)
+    rig.djLow.frequency.setTargetAtTime(20000, now, tau)
+    rig.djLow.Q.setTargetAtTime(0.7, now, tau)
+  } else {
+    rig.djLow.frequency.setTargetAtTime(20000, now, tau)
+    rig.djLow.Q.setTargetAtTime(0.7, now, tau)
+    rig.djHigh.frequency.setTargetAtTime(20, now, tau)
+    rig.djHigh.Q.setTargetAtTime(0.7, now, tau)
+  }
+}
+
 function syncVoices(rig: Rig, synth: Synth) {
   const bassKey = `${synth.bassSound}/${synth.bassWave}`
   if (rig.voiceKeys.bass !== bassKey) {
     rig.bass?.dispose()
-    rig.bass = new V.MonoVoice(rig.ctx, V.bassSpec(synth.bassSound, synth.bassWave))
+    rig.bass =
+      synth.bassSound === 'upright'
+        ? new V.SampleVoice(rig.ctx, 'upright')
+        : new V.MonoVoice(rig.ctx, V.bassSpec(synth.bassSound, synth.bassWave))
     rig.bass.output.connect(rig.inputs.bass)
     rig.voiceKeys.bass = bassKey
     rig.held.bass = false
@@ -196,7 +246,7 @@ function syncVoices(rig: Rig, synth: Synth) {
     rig.lead?.dispose()
     rig.lead =
       synth.leadSound === 'sax' || synth.leadSound === 'marimba'
-        ? new V.SampleLead(rig.ctx, synth.leadSound)
+        ? new V.SampleVoice(rig.ctx, synth.leadSound)
         : new V.MonoVoice(rig.ctx, V.leadSpec(synth.leadSound))
     rig.lead.output.connect(rig.inputs.lead)
     rig.voiceKeys.lead = synth.leadSound
@@ -518,6 +568,18 @@ export class AudioEngine {
   private resyncFx = true
   /** Fin de canción ya programado (evita repetir el stop si entra otro paso). */
   private ending = false
+  /** Desplazamiento de pasos en vivo para saltos encolados sin romper Tone.Loop. */
+  private stepOffset = 0
+  private queuedSection: number | null = null
+  private queueQuantize: 'bar' | 'phrase' = 'bar'
+  private onQueueChange: ((index: number | null) => void) | null = null
+  private performFilter = 0
+  private rec: {
+    recorder: MediaRecorder
+    dest: MediaStreamAudioDestinationNode
+    chunks: BlobPart[]
+    mimeType: string
+  } | null = null
 
   constructor(song: Song, onStep: (index: number) => void) {
     this.song = song
@@ -533,6 +595,7 @@ export class AudioEngine {
         const rig = createRig()
         this.rig = rig
         applySong(rig, this.song, Tone.getTransport(), true)
+        if (this.performFilter !== 0) applyPerformFilter(rig, this.performFilter)
         this.loop = new Tone.Loop((time) => this.tick(rig, time), '16n').start(0)
         return rig
       })
@@ -542,7 +605,23 @@ export class AudioEngine {
 
   private tick(rig: Rig, time: number) {
     const transport = Tone.getTransport()
-    const index = stepAt(transport, time)
+    const rawIndex = stepAt(transport, time)
+    if (this.timeline && this.queuedSection !== null) {
+      const curIndex = rawIndex + this.stepOffset
+      const stepInBar = ((curIndex % STEPS) + STEPS) % STEPS
+      const curBar = Math.floor(curIndex / STEPS)
+      if (stepInBar === 0 && (this.queueQuantize === 'bar' || curBar % 4 === 0)) {
+        const target = this.timeline.starts[this.queuedSection]
+        this.queuedSection = null
+        if (target) {
+          this.stepOffset = target.startBar * STEPS - rawIndex
+          this.resyncFx = true
+          this.ending = false
+        }
+        Tone.getDraw().schedule(() => this.onQueueChange?.(this.queuedSection), time)
+      }
+    }
+    const index = rawIndex + this.stepOffset
     const song = this.song
     let frame: Frame | null
     if (this.timeline) {
@@ -580,16 +659,112 @@ export class AudioEngine {
     this.onEnd = fn
   }
 
+  setOnQueueChange(fn: ((index: number | null) => void) | null) {
+    this.onQueueChange = fn
+  }
+
   /** Activa el modo canción completa (arreglo) o vuelve al bucle (null). */
   setArrangement(arr: Arrangement | null) {
     this.timeline = arr ? makeTimeline(arr) : null
+    if (!this.timeline) {
+      this.queuedSection = null
+      this.stepOffset = 0
+      this.onQueueChange?.(null)
+    } else if (this.queuedSection !== null && this.queuedSection >= this.timeline.starts.length) {
+      this.queuedSection = null
+      this.onQueueChange?.(null)
+    }
     this.resyncFx = true
+  }
+
+  /** Encola el salto a la sección `index` al terminar el compás actual o frase de 4 compases. */
+  queueSection(index: number, quantize: 'bar' | 'phrase' = 'bar') {
+    if (!this.timeline || index < 0 || index >= this.timeline.starts.length) return
+    const transport = Tone.getTransport()
+    if (transport.state !== 'started') {
+      const startBar = this.timeline.starts[index].startBar
+      this.seek(startBar)
+      this.onStep(startBar * STEPS)
+      return
+    }
+    this.queuedSection = index
+    this.queueQuantize = quantize
+    this.onQueueChange?.(index)
+  }
+
+  cancelQueue() {
+    this.queuedSection = null
+    this.onQueueChange?.(null)
+  }
+
+  /** Filtro DJ en el bus maestro: `x` en [-1, 1] (<0 paso bajo, >0 paso alto, 0 transparente). */
+  setPerformFilter(x: number) {
+    this.performFilter = Math.max(-1, Math.min(1, x))
+    if (this.rig) applyPerformFilter(this.rig, this.performFilter)
+  }
+
+  /** Inicia grabación en vivo de la salida maestra usando MediaRecorder. */
+  async startRecording(): Promise<void> {
+    if (this.rec) return
+    await Tone.start()
+    const rig = await this.ensure()
+    const ctx = rig.ctx as AudioContext
+    if (typeof MediaRecorder === 'undefined' || typeof ctx.createMediaStreamDestination !== 'function') {
+      throw new Error('Tu navegador no soporta grabación de audio en vivo.')
+    }
+    const dest = ctx.createMediaStreamDestination()
+    Tone.connect(rig.ceiling, dest)
+    const mimeType =
+      ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg'].find((m) => MediaRecorder.isTypeSupported(m)) ?? ''
+    const recorder = mimeType ? new MediaRecorder(dest.stream, { mimeType }) : new MediaRecorder(dest.stream)
+    const chunks: BlobPart[] = []
+    recorder.ondataavailable = (e) => {
+      if (e.data.size > 0) chunks.push(e.data)
+    }
+    recorder.start(250)
+    this.rec = { recorder, dest, chunks, mimeType: recorder.mimeType || mimeType || 'audio/webm' }
+  }
+
+  /** Detiene la grabación en vivo y devuelve el Blob listo para descargar. */
+  stopRecording(): Promise<Blob> {
+    const active = this.rec
+    if (!active) return Promise.reject(new Error('No hay grabación activa.'))
+    this.rec = null
+    const { recorder, dest, chunks, mimeType } = active
+    const cleanup = () => {
+      if (this.rig) {
+        try {
+          Tone.disconnect(this.rig.ceiling, dest)
+        } catch {
+          // ya desconectado
+        }
+      }
+      dest.stream.getTracks().forEach((tr) => tr.stop())
+    }
+    if (recorder.state === 'inactive') {
+      cleanup()
+      return Promise.resolve(new Blob(chunks, { type: mimeType }))
+    }
+    return new Promise((resolve, reject) => {
+      recorder.onstop = () => {
+        cleanup()
+        resolve(new Blob(chunks, { type: mimeType }))
+      }
+      recorder.onerror = () => {
+        cleanup()
+        reject(new Error('Error al finalizar la grabación.'))
+      }
+      recorder.stop()
+    })
   }
 
   /** Salta a un compás de la canción (o del bucle). */
   seek(bar: number) {
     const transport = Tone.getTransport()
     transport.ticks = Math.max(0, Math.round(bar)) * transport.PPQ * 4
+    this.stepOffset = 0
+    this.queuedSection = null
+    this.onQueueChange?.(null)
     if (this.rig) silenceVoices(this.rig)
     this.resyncFx = true
     this.ending = false
@@ -599,12 +774,14 @@ export class AudioEngine {
   rescale(oldBars: number, newBars: number) {
     if (oldBars <= 0 || newBars <= 0 || oldBars === newBars) return
     const transport = Tone.getTransport()
-    if (transport.ticks <= 0) return
+    const logicalTicks = Math.max(0, transport.ticks + this.stepOffset * (transport.PPQ / 4))
+    this.stepOffset = 0
+    if (logicalTicks <= 0) return
     const oldTotal = oldBars * transport.PPQ * 4
     const newTotal = newBars * transport.PPQ * 4
     // Ajustado a la semicorchea más cercana para que el siguiente paso caiga en la rejilla.
     const sixteenthTicks = transport.PPQ / 4
-    const scaled = Math.round(((transport.ticks / oldTotal) * newTotal) / sixteenthTicks) * sixteenthTicks
+    const scaled = Math.round(((logicalTicks / oldTotal) * newTotal) / sixteenthTicks) * sixteenthTicks
     transport.ticks = Math.min(Math.max(0, newTotal - 1), Math.max(0, scaled))
     if (this.rig) silenceVoices(this.rig)
     this.resyncFx = true
@@ -635,11 +812,15 @@ export class AudioEngine {
     const transport = Tone.getTransport()
     transport.stop()
     transport.position = 0
+    this.stepOffset = 0
+    this.queuedSection = null
+    this.onQueueChange?.(null)
     if (this.rig) silenceVoices(this.rig)
     this.resyncFx = true
   }
 
   dispose() {
+    if (this.rec) void this.stopRecording().catch(() => {})
     this.stop()
     this.loop?.dispose()
     this.rig?.bass?.dispose()
@@ -739,17 +920,11 @@ export interface SongRenderOptions {
   sampleRate?: number
 }
 
-const RENDER_SR = 44100
 const CHUNK_BARS = 8
 const PREROLL_BARS = 2
-const TAIL_SECONDS = 3
 const XFADE_SECONDS = 0.03
 
-/** Duración en muestras del WAV de una canción completa (incluye la cola de reverb). */
-export function songRenderFrames(song: Song, arr: Arrangement, sampleRate = RENDER_SR): number {
-  const seconds = (arrangementBars(arr) * 4 * 60) / song.bpm
-  return Math.round((seconds + TAIL_SECONDS) * sampleRate)
-}
+export { songRenderFrames }
 
 /**
  * Renderiza la canción completa por bloques de compases para no agotar la memoria

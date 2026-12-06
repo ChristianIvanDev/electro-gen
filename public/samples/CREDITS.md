@@ -28,3 +28,15 @@ Se recortaron, se pasaron a mono y se normalizaron para electro-gen.
 | clave1–2 | Claves/Claves1_Hit_v3_rr1, Claves2_Hit_v3_rr1 _Mid |
 | woodblock | Woodblock/wood_click_f_rr1 |
 | triangle | Triangles/Triangle1_Hit_v1_rr1_Mid |
+
+## VSCO-2 Community Edition (CC0)
+
+De [VSCO-2 CE](https://github.com/sgossner/VSCO-2-CE) de Versilian Studios, dominio público (CC0 1.0). Mono, recortadas y normalizadas; el número es la nota MIDI.
+
+| Archivos | Origen |
+| --- | --- |
+| ubass-28…49 | Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_E0, G0, A#0, D1, F#1, A1, C#2 _v1_rr1 |
+| strings-55…79 | Strings/Violin Section/susVib/VlnEns_susVib_G2, B2, D3, F#3, A3, C4, E4, G4 _v2 |
+| strings-48, 52 | Strings/Viola Section/susvib/ViolaEns_susvib_C2, E2 _v2_1 |
+| brass-tbn-41…62 | Brass/Tenor Trombone/stac/tenortbn_stac_F1, A#1, F2, A#2, D3 _v3_rr1 |
+| brass-tpt-53…84 | Brass/Trumpet/stac/Sum_SHTrumpet_stac_F2, A2, C3, D#3, F3, G3, A#3, D4, F4, A4, C5 _v3_rr1 |

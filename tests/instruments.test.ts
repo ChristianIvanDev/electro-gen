@@ -5,10 +5,11 @@ import { songFromJson, songToJson } from '../src/music/serialize'
 import { generateSong } from '../src/music/generate'
 import { songToMidi } from '../src/music/midi'
 
-const PITCHED_GROUP_LENGTHS = { piano: 7, vibes: 8, marimba: 6, sax: 7 } as const
+const PITCHED_GROUP_LENGTHS = { piano: 7, vibes: 8, marimba: 6, sax: 7, upright: 7, strings: 10, trombone: 5, trumpet: 11 } as const
 const VALID = {
   percSound: ['shaker', 'conga', 'cowbell', 'rim', 'tom', 'tambourine', 'bongo', 'woodblock', 'triangle'],
-  chordSound: ['widepad', 'vocal', 'futurepluck', 'juno', 'rhodes', 'organ', 'piano', 'grand', 'vibes', 'marimba', 'supersaw', 'dubstab', 'hoover', 'pluck'],
+  bassSound: ['fm', 'growl', 'acid303', 'sub', 'reese', 'organ', 'rolling', 'wobble', 'rumble', 'upright'],
+  chordSound: ['widepad', 'vocal', 'futurepluck', 'juno', 'rhodes', 'organ', 'piano', 'grand', 'vibes', 'marimba', 'strings', 'brass', 'supersaw', 'dubstab', 'hoover', 'pluck'],
   leadSound: ['pluck', 'acid', 'supersaw', 'bell', 'hoover', 'sine', 'sax', 'marimba'],
 }
 const GM_NOTES = { bongo: 61, woodblock: 76, triangle: 81 } as const
@@ -73,6 +74,7 @@ describe('genre preset instrument values', () => {
     const preset = GENRES[genre]
     for (const [palette, synth] of [['classic', preset.classic], ['modern', preset.synth]] as const) {
       expect(VALID.percSound, `${genre} ${palette} percSound`).toContain(synth.percSound)
+      expect(VALID.bassSound, `${genre} ${palette} bassSound`).toContain(synth.bassSound)
       expect(VALID.chordSound, `${genre} ${palette} chordSound`).toContain(synth.chordSound)
       expect(VALID.leadSound, `${genre} ${palette} leadSound`).toContain(synth.leadSound)
     }

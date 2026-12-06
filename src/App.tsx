@@ -1,16 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AudioEngine, renderSongWav, renderWav, songRenderFrames, type TransportState } from './audio/engine'
+import type { TransportState } from './audio/engine'
+import { songRenderFrames } from './audio/frames'
+import { LazyEngine, loadAudio } from './audio/lazyEngine'
 import { Sequencer } from './components/Sequencer'
 import { formatTime } from './components/format'
 import { Timeline } from './components/Timeline'
+import { LivePanel } from './components/LivePanel'
+import { Library } from './components/Library'
 import { loadSamples } from './audio/samples'
-import { arrangementSeconds, generateArrangement, MAX_MINUTES, MIN_MINUTES } from './music/arrange'
+import { arrangementSeconds, generateArrangement, MAX_MINUTES, MIN_MINUTES, parseArrangement, regenerateUnlocked, sectionAt, sectionStarts, type Arrangement } from './music/arrange'
 import { applyPalette, generateSong } from './music/generate'
 import { songToMidi } from './music/midi'
 import { GENRES, GENRE_IDS } from './music/genres'
 import { progressionNames, SCALE_LABELS } from './music/names'
 import { randomSeed } from './music/random'
 import { SongFormatError, songFromJson, songToJson } from './music/serialize'
+import { deleteSong as deleteLibrarySong, listSongs, pushHistory, renameSong as renameLibrarySong, saveSong as saveLibrarySong, toggleFavorite as toggleLibraryFavorite, type LibraryEntry } from './music/library'
 import { decodeShare, encodeShare } from './music/share'
 import { midiToName } from './music/theory'
 import { STEPS, type GenreId, type Song, type Step, type TrackId } from './music/types'
@@ -54,18 +59,29 @@ export default function App() {
   const [minutes, setMinutes] = useState(() => initialShare?.minutes ?? 5)
   const [randomLength, setRandomLength] = useState(false)
   const [progress, setProgress] = useState<number | null>(null)
-  const [engine] = useState(() => new AudioEngine(song, (i) => setPosition(i)))
-  const engineRef = useRef<AudioEngine>(engine)
+  const [customArrangement, setCustomArrangement] = useState<Arrangement | null>(null)
+  const [selectedSection, setSelectedSection] = useState<number | null>(null)
+  const [queuedSection, setQueuedSection] = useState<number | null>(null)
+  const [quantize, setQuantize] = useState<'bar' | 'phrase'>('bar')
+  const [performFilter, setPerformFilter] = useState(0)
+  const [recording, setRecording] = useState(false)
+  const [recordingSeconds, setRecordingSeconds] = useState(0)
+  const [libraryOpen, setLibraryOpen] = useState(false)
+  const [libraryEntries, setLibraryEntries] = useState<LibraryEntry[]>(() => listSongs(window.localStorage))
+  const [historyEntries, setHistoryEntries] = useState<LibraryEntry[]>(() => listSongs(window.localStorage, 'history'))
+  const [engine] = useState(() => new LazyEngine(song, (i) => setPosition(i)))
+  const engineRef = useRef<LazyEngine>(engine)
   const fileRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef<AbortController | null>(null)
 
   // El arreglo se deriva de la semilla, el tempo y la duración: misma entrada, misma canción.
   const { genre, seed, bpm, progression } = song
-  const arrangement = useMemo(
+  const autoArrangement = useMemo(
     () => (mode === 'song' ? generateArrangement({ ...song, genre, seed, bpm, progression }, minutes) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [mode, minutes, genre, seed, bpm, progression],
   )
+  const arrangement = mode === 'song' ? (customArrangement ?? autoArrangement) : null
 
   const prevBarsRef = useRef<number | null>(null)
   useEffect(() => {
@@ -82,7 +98,14 @@ export default function App() {
       setTransport('stopped')
       setPosition(null)
     })
+    engine.setOnQueueChange(setQueuedSection)
   }, [engine])
+
+  useEffect(() => {
+    if (!recording) return
+    const t = setInterval(() => setRecordingSeconds((s) => s + 1), 1000)
+    return () => clearInterval(t)
+  }, [recording])
 
   // Cada cambio del estado llega al motor al instante (tempo, filtro, mezcla, pasos).
   useEffect(() => {
@@ -94,6 +117,10 @@ export default function App() {
   // Las grabaciones se descargan al abrir la página para que el primer Play sea instantáneo.
   useEffect(() => {
     void loadSamples()
+    // El motor (Tone.js) se descarga aparte para que la página aparezca antes; se precarga en
+    // reposo para que el primer Play sea inmediato y quede en caché para usar sin conexión.
+    const idle = window.requestIdleCallback ?? ((fn: () => void) => window.setTimeout(fn, 1500))
+    idle(() => void loadAudio())
   }, [])
 
   useEffect(() => {
@@ -124,10 +151,20 @@ export default function App() {
   }
 
   const generate = () => {
-    setSong((s) => generateSong(selectedGenre, randomSeed(), s.synth.era))
-    if (mode === 'song' && randomLength) setMinutes(randomMinutes())
-    // Una canción nueva empieza desde el principio.
+    const nextMinutes = mode === 'song' && randomLength ? randomMinutes() : minutes
+    const nextSong = generateSong(selectedGenre, randomSeed(), song.synth.era)
+    setSong(nextSong)
+    pushHistory(window.localStorage, nextSong, mode, mode === 'song' ? nextMinutes : null)
+    setHistoryEntries(listSongs(window.localStorage, 'history'))
+    if (mode === 'song' && randomLength) setMinutes(nextMinutes)
+    // Una canción nueva empieza desde el principio, respetando secciones fijadas con candado.
     if (mode === 'song') {
+      if (customArrangement?.sections.some((sec) => sec.locked)) {
+        setCustomArrangement(regenerateUnlocked(nextSong, nextMinutes, customArrangement))
+      } else {
+        setCustomArrangement(null)
+        setSelectedSection(null)
+      }
       engineRef.current?.seek(0)
       setPosition(null)
     }
@@ -137,12 +174,44 @@ export default function App() {
     if (m === mode) return
     engineRef.current?.seek(0)
     setPosition(null)
+    setSelectedSection(null)
     setMode(m)
   }
 
   const seek = (bar: number) => {
     engineRef.current?.seek(bar)
     setPosition(bar * STEPS)
+  }
+
+  const handlePerformFilter = (x: number) => {
+    setPerformFilter(x)
+    engineRef.current?.setPerformFilter(x)
+  }
+
+  const toggleRecording = async () => {
+    if (!recording) {
+      try {
+        await engineRef.current?.startRecording()
+        setRecordingSeconds(0)
+        setRecording(true)
+      } catch (e) {
+        setMessage((e as Error).message)
+      }
+      return
+    }
+    try {
+      const blob = await engineRef.current?.stopRecording()
+      setRecording(false)
+      setRecordingSeconds(0)
+      if (blob) {
+        const ext = blob.type.includes('ogg') ? 'ogg' : 'webm'
+        download(blob, `electro-gen-${song.genre}-${song.bpm}bpm-live.${ext}`)
+        setMessage('Grabación en vivo descargada.')
+      }
+    } catch (e) {
+      setRecording(false)
+      setMessage((e as Error).message)
+    }
   }
 
   // Barra espaciadora: play/pausa.
@@ -199,7 +268,7 @@ export default function App() {
     setExporting(true)
     setProgress(0)
     try {
-      await renderSongWav(song, arrangement, {
+      await (await loadAudio()).renderSongWav(song, arrangement, {
         signal: controller.signal,
         onProgress: setProgress,
         write: async (chunk) => {
@@ -224,7 +293,7 @@ export default function App() {
     if (mode === 'song') return exportSong()
     setExporting(true)
     try {
-      const blob = await renderWav(song)
+      const blob = await (await loadAudio()).renderWav(song)
       download(blob, `electro-gen-${song.genre}-${song.bpm}bpm.wav`)
       setMessage('WAV exportado (2 vueltas del loop).')
     } catch (e) {
@@ -245,6 +314,56 @@ export default function App() {
     }
   }
 
+  const refreshLibrary = () => {
+    setLibraryEntries(listSongs(window.localStorage))
+    setHistoryEntries(listSongs(window.localStorage, 'history'))
+  }
+
+  const saveToLibrary = () => {
+    try {
+      saveLibrarySong(window.localStorage, song, { mode, minutes: mode === 'song' ? minutes : null, arrangement: arrangement ?? undefined })
+      refreshLibrary()
+      setMessage('Canción guardada en la biblioteca.')
+    } catch (e) {
+      setMessage(`No se pudo guardar: ${(e as Error).message}`)
+    }
+  }
+
+  const openLibraryEntry = (entry: LibraryEntry) => {
+    try {
+      const loaded = songFromJson(entry.song)
+      engineRef.current?.seek(0)
+      setPosition(null)
+      setSong(loaded)
+      setSelectedGenre(loaded.genre)
+      setMode(entry.mode)
+      if (entry.minutes !== null) setMinutes(Math.min(MAX_MINUTES, Math.max(MIN_MINUTES, entry.minutes)))
+      setCustomArrangement(entry.arrangement ?? null)
+      setSelectedSection(null)
+      setLibraryOpen(false)
+      setMessage(`Abierta: ${entry.name}.`)
+    } catch (e) {
+      setMessage(e instanceof SongFormatError ? e.message : 'No se pudo abrir la canción guardada.')
+    }
+  }
+
+  const exportStemsAction = async () => {
+    const controller = new AbortController()
+    abortRef.current = controller
+    setExporting(true)
+    setProgress(0)
+    try {
+      await (await import('./audio/stems')).exportStems(song, arrangement, { signal: controller.signal, onProgress: setProgress })
+      setMessage('Stems exportados.')
+    } catch (e) {
+      setMessage((e as Error).name === 'AbortError' ? 'Exportación cancelada.' : `No se pudieron exportar los stems: ${(e as Error).message}`)
+    } finally {
+      abortRef.current = null
+      setExporting(false)
+      setProgress(null)
+    }
+  }
+
   const copyShareLink = async () => {
     const url = new URL(window.location.href)
     url.hash = encodeShare({ genre: song.genre, seed: song.seed, era: song.synth.era, mode, minutes })
@@ -257,7 +376,7 @@ export default function App() {
   }
 
   const saveJson = () => {
-    const json = mode === 'song' ? JSON.stringify({ ...JSON.parse(songToJson(song)), arrangement: { minutes } }, null, 2) : songToJson(song)
+    const json = mode === 'song' ? JSON.stringify({ ...JSON.parse(songToJson(song)), arrangement: customArrangement ? { ...customArrangement, minutes } : { minutes } }, null, 2) : songToJson(song)
     download(new Blob([json], { type: 'application/json' }), `electro-gen-${song.genre}-${song.seed}.json`)
     setMessage('Patrón guardado en JSON.')
   }
@@ -270,6 +389,9 @@ export default function App() {
       const m = typeof arr?.minutes === 'number' && Number.isFinite(arr.minutes) ? Math.round(arr.minutes) : null
       engineRef.current?.seek(0)
       setPosition(null)
+      // Un mapa editado guardado en el JSON se recupera tal cual; si no, el arreglo automático.
+      setCustomArrangement(parseArrangement(arr))
+      setSelectedSection(null)
       setSong(loaded)
       setSelectedGenre(loaded.genre)
       if (m !== null) {
@@ -287,6 +409,7 @@ export default function App() {
   const songBar = position === null ? null : position / STEPS
   const bar = position === null ? null : Math.floor(position / STEPS) % 4
   const step = position === null ? null : position % STEPS
+  const currentSection = arrangement && songBar !== null ? (sectionAt(sectionStarts(arrangement), Math.floor(songBar))?.index ?? null) : null
   const songMB = arrangement ? (songRenderFrames(song, arrangement) * 4) / 1e6 : 0
   const chords = progressionNames(song)
   const cutoffPos = Math.log(song.synth.cutoff / 60) / Math.log(18000 / 60)
@@ -441,11 +564,41 @@ export default function App() {
           )}
         </div>
         {arrangement ? (
-          <Timeline arrangement={arrangement} bpm={song.bpm} accent={accent} bar={songBar} onSeek={seek} />
+          <Timeline
+            arrangement={arrangement}
+            bpm={song.bpm}
+            accent={accent}
+            bar={songBar}
+            onSeek={seek}
+            selected={selectedSection}
+            onSelect={setSelectedSection}
+            onChangeArrangement={setCustomArrangement}
+            isCustom={customArrangement !== null}
+            onResetArrangement={() => {
+              setCustomArrangement(null)
+              setSelectedSection(null)
+            }}
+          />
         ) : (
           <p className="text-xs text-zinc-500">El patrón se repite sin fin. Cambia a «Canción completa» para generar intro, subidas, drops, breaks y outro con variaciones, de 1 a 60 minutos.</p>
         )}
       </section>
+
+      <LivePanel
+        arrangement={arrangement}
+        currentSection={currentSection}
+        queuedSection={queuedSection}
+        quantize={quantize}
+        onQuantizeChange={setQuantize}
+        onQueueSection={(idx) => engineRef.current?.queueSection(idx, quantize)}
+        onCancelQueue={() => engineRef.current?.cancelQueue()}
+        performFilter={performFilter}
+        onPerformFilterChange={handlePerformFilter}
+        recording={recording}
+        recordingSeconds={recordingSeconds}
+        onToggleRecording={() => void toggleRecording()}
+        accent={accent}
+      />
 
       {/* Información de la pista */}
       <section className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
@@ -579,6 +732,7 @@ export default function App() {
               ? `Descargar canción .wav (~${songMB >= 1000 ? `${(songMB / 1000).toFixed(1)} GB` : `${Math.round(songMB)} MB`})`
               : 'Descargar .wav'}
         </ActionButton>
+        <ActionButton onClick={() => void exportStemsAction()} disabled={exporting}>Exportar stems</ActionButton>
         {exporting && progress !== null && (
           <>
             <div className="h-2 w-32 overflow-hidden rounded-full bg-zinc-800" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}>
@@ -589,6 +743,8 @@ export default function App() {
         )}
         <ActionButton onClick={exportMidi}>Descargar .mid</ActionButton>
         <ActionButton onClick={saveJson}>Guardar JSON</ActionButton>
+        <ActionButton onClick={saveToLibrary}>Guardar en biblioteca</ActionButton>
+        <ActionButton onClick={() => { refreshLibrary(); setLibraryOpen(true) }}>Biblioteca</ActionButton>
         <ActionButton onClick={() => void copyShareLink()}>Copiar enlace</ActionButton>
         <ActionButton onClick={() => fileRef.current?.click()}>Cargar JSON</ActionButton>
         <input
@@ -606,6 +762,17 @@ export default function App() {
           {message}
         </span>
       </section>
+
+      <Library
+        open={libraryOpen}
+        songs={libraryEntries}
+        history={historyEntries}
+        onClose={() => setLibraryOpen(false)}
+        onOpen={openLibraryEntry}
+        onRename={(id, name) => { renameLibrarySong(window.localStorage, id, name); refreshLibrary() }}
+        onDelete={(id) => { deleteLibrarySong(window.localStorage, id); refreshLibrary() }}
+        onFavorite={(id) => { toggleLibraryFavorite(window.localStorage, id); refreshLibrary() }}
+      />
 
       <footer className="pt-2 text-center text-xs text-zinc-600">
         Sonido generado en tu navegador con Web Audio y Tone.js, con percusión, palmas, platillos y piano grabados (Versilian Community Sample Library, CC0). Gratis y de código abierto.
@@ -650,6 +817,7 @@ const BASS_OPTIONS: Opt<Song['synth']['bassSound']> = [
   ['reese', 'Reese (DnB)'],
   ['wobble', 'Wobble (dubstep)'],
   ['rumble', 'Rumble (techno)'],
+  ['upright', 'Contrabajo (real)'],
 ]
 const CHORD_OPTIONS: Opt<Song['synth']['chordSound']> = [
   ['widepad', 'Pad ancho'],
@@ -660,6 +828,8 @@ const CHORD_OPTIONS: Opt<Song['synth']['chordSound']> = [
   ['grand', 'Piano de cola (real)'],
   ['vibes', 'Vibráfono (real)'],
   ['marimba', 'Marimba (real)'],
+  ['strings', 'Cuerdas (reales)'],
+  ['brass', 'Metales (reales)'],
   ['piano', 'Piano house M1'],
   ['organ', 'Órgano'],
   ['supersaw', 'Supersaw'],

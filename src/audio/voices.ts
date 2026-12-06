@@ -733,17 +733,19 @@ export class MonoVoice {
   }
 }
 
-export type LeadVoice = MonoVoice | SampleLead
+export type SampleGroupKind = 'sax' | 'marimba' | 'upright'
+export type LeadVoice = MonoVoice | SampleVoice
+export type BassVoice = MonoVoice | SampleVoice
 
 /**
- * Voz monofónica por muestras grabadas para lead ('sax' y 'marimba').
+ * Voz monofónica por muestras grabadas ('sax', 'marimba', 'upright').
  * Aproxima slides con rampa de playbackRate y cae a MonoVoice si faltan muestras.
  */
-export class SampleLead {
+export class SampleVoice {
   readonly output: GainNode
   readonly spec: { gate: number }
   private ctx: Ctx
-  private group: 'sax' | 'marimba'
+  private group: SampleGroupKind
   private filter: BiquadFilterNode
   private amp: GainNode
   private cutoff = 6000
@@ -752,13 +754,13 @@ export class SampleLead {
   private active: { src: AudioBufferSourceNode; baseRate: number; baseMidi: number; stopAt: number } | null = null
   private fallback: MonoVoice | null = null
 
-  constructor(ctx: Ctx, group: 'sax' | 'marimba') {
+  constructor(ctx: Ctx, group: SampleGroupKind) {
     this.ctx = ctx
     this.group = group
-    this.spec = { gate: group === 'sax' ? 0.92 : 0.72 }
+    this.spec = { gate: group === 'sax' ? 0.92 : group === 'upright' ? 1.1 : 0.72 }
     this.output = ctx.createGain()
-    this.output.gain.value = group === 'sax' ? 1.1 : 0.7
-    this.filter = filter(ctx, 'lowpass', 6000, 0.8)
+    this.output.gain.value = group === 'sax' ? 1.1 : group === 'upright' ? 0.95 : 0.7
+    this.filter = filter(ctx, 'lowpass', group === 'upright' ? 2400 : 6000, 0.8)
     this.amp = vca(ctx)
     this.amp.connect(this.filter).connect(this.output)
 
@@ -775,14 +777,19 @@ export class SampleLead {
 
   setParams(cutoff: number, resonance: number, bpm: number, now: number) {
     this.cutoff = cutoff
-    this.filter.frequency.setTargetAtTime(Math.min(16000, Math.max(250, cutoff)), now, 0.03)
+    const target = this.group === 'upright' ? Math.min(8000, Math.max(180, cutoff * 0.9)) : Math.min(16000, Math.max(250, cutoff))
+    this.filter.frequency.setTargetAtTime(target, now, 0.03)
     this.filter.Q.setTargetAtTime(Math.min(6, Math.max(0.5, resonance * 0.25)), now, 0.02)
     this.fallback?.setParams(cutoff, resonance, bpm, now)
   }
 
   private ensureFallback(): MonoVoice {
     if (!this.fallback) {
-      this.fallback = new MonoVoice(this.ctx, leadSpec(this.group === 'sax' ? 'sine' : 'bell'))
+      const spec =
+        this.group === 'upright'
+          ? bassSpec('sub', 'triangle')
+          : leadSpec(this.group === 'sax' ? 'sine' : 'bell')
+      this.fallback = new MonoVoice(this.ctx, spec)
       this.fallback.output.connect(this.output)
     }
     return this.fallback
@@ -802,10 +809,10 @@ export class SampleLead {
     if (legato && this.active && t < this.active.stopAt - 0.05) {
       const targetRate = this.active.baseRate * Math.pow(2, (midi - this.active.baseMidi) / 12)
       this.active.src.playbackRate.cancelScheduledValues(t)
-      this.active.src.playbackRate.setTargetAtTime(targetRate, t, 0.025)
-      if (this.group === 'sax') {
-        const targetCutoff = Math.min(this.cutoff, (1400 + vel * 5500) * (accent ? 1.25 : 1))
-        this.filter.frequency.setTargetAtTime(Math.max(250, targetCutoff), t, 0.02)
+      this.active.src.playbackRate.setTargetAtTime(targetRate, t, this.group === 'upright' ? 0.03 : 0.025)
+      if (this.group !== 'marimba') {
+        const dyn = this.group === 'upright' ? 650 + vel * 2400 : 1400 + vel * 5500
+        this.filter.frequency.setTargetAtTime(Math.max(220, Math.min(this.cutoff, dyn * (accent ? 1.25 : 1))), t, 0.02)
       }
       return
     }
@@ -835,13 +842,19 @@ export class SampleLead {
     const g = this.amp.gain
     g.cancelScheduledValues(t)
     g.setValueAtTime(MIN, t)
-    g.linearRampToValueAtTime(peak, t + (this.group === 'sax' ? 0.018 : 0.002))
+    g.linearRampToValueAtTime(peak, t + (this.group === 'sax' ? 0.018 : this.group === 'upright' ? 0.004 : 0.002))
     if (this.group === 'marimba') g.setTargetAtTime(peak * 0.2, t + 0.02, 0.12)
+    else if (this.group === 'upright') g.setTargetAtTime(peak * 0.35, t + 0.02, 0.28)
     else g.setTargetAtTime(peak * 0.85, t + 0.03, 0.08)
 
-    const baseCut = this.group === 'sax' ? (1400 + vel * 5500) * (accent ? 1.25 : 1) : 2400 + vel * 6500
+    const baseCut =
+      this.group === 'sax'
+        ? (1400 + vel * 5500) * (accent ? 1.25 : 1)
+        : this.group === 'upright'
+          ? (650 + vel * 2400) * (accent ? 1.25 : 1)
+          : 2400 + vel * 6500
     this.filter.frequency.cancelScheduledValues(t)
-    this.filter.frequency.setTargetAtTime(Math.max(250, Math.min(this.cutoff, baseCut)), t, 0.01)
+    this.filter.frequency.setTargetAtTime(Math.max(200, Math.min(this.cutoff, baseCut)), t, 0.01)
 
     const stopAt = t + hit.buffer.duration / hit.rate
     src.start(t)
@@ -852,7 +865,7 @@ export class SampleLead {
   noteOff(t: number) {
     this.fallback?.noteOff(t)
     this.amp.gain.cancelScheduledValues(t)
-    this.amp.gain.setTargetAtTime(MIN, t, this.group === 'sax' ? 0.045 : 0.035)
+    this.amp.gain.setTargetAtTime(MIN, t, this.group === 'upright' ? 0.08 : this.group === 'sax' ? 0.045 : 0.035)
   }
 
   private stopActive(when: number) {
@@ -884,6 +897,8 @@ export class SampleLead {
     setTimeout(() => this.output.disconnect(), 200)
   }
 }
+
+export { SampleVoice as SampleLead }
 
 // ------------------------------------------------------ Acordes (polifónico)
 
@@ -1124,6 +1139,80 @@ export function chord(
       const releaseStart = Math.max(t + 0.08, Math.min(end, t + 0.24))
       if (pitchedChord(ctx, out, t, freqs, vel, { group: 'marimba', gainMul: 1.25, filterBase: 2200, filterVel: 5500, releaseStart, releaseTc: 0.08, tail: 0.45 })) return
       return fmMalletChord(ctx, out, t, freqs, dur, vel, false)
+    }
+    case 'strings': {
+      // Cuerdas reales (VSCO-2 CE): ataque lento ~0.22 s, cola larga y crossfade si supera 3.5 s.
+      const lp = filter(ctx, 'lowpass', Math.min(16000, cutoff * 1.35), 0.7)
+      lp.connect(out)
+      const tail = 2.4
+      const relStart = Math.max(end, t + 0.35)
+      let played = false
+      for (const fr of freqs) {
+        const midi = Math.round(69 + 12 * Math.log2(fr / 440))
+        const s = pitchedSample('strings', midi)
+        if (!s) break
+        played = true
+        const natural = s.buffer.duration / s.rate
+        const step = Math.max(0.6, natural - 0.55)
+        const needEnd = relStart + 0.6
+        for (let seg = t, idx = 0; seg < needEnd && idx < 8; seg += step, idx++) {
+          const src = ctx.createBufferSource()
+          src.buffer = s.buffer
+          src.playbackRate.value = s.rate
+          const g = vca(ctx)
+          const level = perNote * 0.85
+          const atk = idx === 0 ? 0.22 : 0.45
+          g.gain.setValueAtTime(MIN, seg)
+          g.gain.linearRampToValueAtTime(level, seg + atk)
+          const segEnd = seg + step + 0.45
+          if (segEnd < relStart) {
+            g.gain.setValueAtTime(level, seg + step)
+            g.gain.linearRampToValueAtTime(MIN, segEnd)
+          } else {
+            g.gain.setTargetAtTime(MIN, relStart, 0.65)
+          }
+          src.connect(g).connect(lp)
+          src.start(seg)
+          src.stop(Math.min(seg + natural, relStart + tail))
+        }
+      }
+      if (played) return
+      return chord(ctx, out, noiseBuf, t, freqs, dur, vel, 'widepad', cutoff, resonance)
+    }
+    case 'brass': {
+      // Stab de metales (trompeta >= 60, trombón < 60 y refuerzo de octava grave), ataque inmediato y corto.
+      const lp = filter(ctx, 'lowpass', Math.min(16000, cutoff * 2.2), 0.9)
+      lp.frequency.setValueAtTime(Math.min(16000, cutoff * 2.2), t)
+      lp.frequency.setTargetAtTime(Math.max(900, cutoff * 0.9), t + 0.02, 0.06)
+      lp.connect(out)
+      const hold = Math.max(0.08, Math.min(dur, 0.28))
+      let played = false
+      for (const [i, fr] of freqs.entries()) {
+        const midi = Math.round(69 + 12 * Math.log2(fr / 440))
+        const primary = midi >= 60 ? 'trumpet' : 'trombone'
+        const s = pitchedSample(primary, midi) ?? pitchedSample(primary === 'trumpet' ? 'trombone' : 'trumpet', midi)
+        if (!s) break
+        played = true
+        const triggerBrass = (sample: { buffer: AudioBuffer; rate: number }, gainMul: number) => {
+          const src = ctx.createBufferSource()
+          src.buffer = sample.buffer
+          src.playbackRate.value = sample.rate
+          const g = vca(ctx)
+          g.gain.setValueAtTime(MIN, t)
+          g.gain.linearRampToValueAtTime(perNote * gainMul, t + 0.006)
+          g.gain.setTargetAtTime(MIN, t + hold, 0.07)
+          src.connect(g).connect(lp)
+          src.start(t)
+          src.stop(Math.min(t + sample.buffer.duration / sample.rate, t + hold + 0.45))
+        }
+        triggerBrass(s, 2.1)
+        if (i === 0 && midi >= 60) {
+          const subTbn = pitchedSample('trombone', midi - 12)
+          if (subTbn) triggerBrass(subTbn, 1.0)
+        }
+      }
+      if (played) return
+      return chord(ctx, out, noiseBuf, t, freqs, Math.min(dur, 0.35), vel, 'dubstab', cutoff, resonance)
     }
     case 'piano': {
       // Piano house estilo M1: FM brillante con caída rápida.

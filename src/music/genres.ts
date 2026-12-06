@@ -172,7 +172,7 @@ export const GENRES: Record<GenreId, GenreInfo> = {
     ],
     roots: [45, 46, 44],
     classic: { ...base, cutoff: 3200, resonance: 2.5, bassSound: 'rolling', chordSound: 'supersaw', leadSound: 'supersaw', chordGate: 16, reverb: 0.5, delay: 0.3, sidechain: 0.75, kickTune: 50, kickDecay: 0.3, kickDrive: 0.15 },
-    synth: { ...{ ...base, cutoff: 3200, resonance: 2.5, bassSound: 'rolling', chordSound: 'supersaw', leadSound: 'supersaw', chordGate: 16, reverb: 0.5, delay: 0.3, sidechain: 0.75, kickTune: 50, kickDecay: 0.3, kickDrive: 0.15 }, era: 'modern', drumKit: 'modern', chordSound: 'widepad', leadSound: 'supersaw' },
+    synth: { ...{ ...base, cutoff: 3200, resonance: 2.5, bassSound: 'rolling', chordSound: 'supersaw', leadSound: 'supersaw', chordGate: 16, reverb: 0.5, delay: 0.3, sidechain: 0.75, kickTune: 50, kickDecay: 0.3, kickDrive: 0.15 }, era: 'modern', drumKit: 'modern', chordSound: 'strings', leadSound: 'supersaw' },
     color: '#c084fc',
   },
   progressive: {
@@ -228,7 +228,7 @@ export const GENRES: Record<GenreId, GenreInfo> = {
     ],
     roots: [48, 46, 45, 43],
     classic: { ...base, cutoff: 2400, resonance: 1.2, drumKit: '808', bassSound: 'sub', chordSound: 'rhodes', leadSound: 'bell', chordGate: 3, reverb: 0.35, delay: 0.18, sidechain: 0.12, kickTune: 50, kickDecay: 0.45, percSound: 'conga' },
-    synth: { ...{ ...base, cutoff: 2400, resonance: 1.2, drumKit: '808', bassSound: 'sub', chordSound: 'rhodes', leadSound: 'bell', chordGate: 3, reverb: 0.35, delay: 0.18, sidechain: 0.12, kickTune: 50, kickDecay: 0.45, percSound: 'conga' }, era: 'modern', drumKit: 'modern', chordSound: 'grand', leadSound: 'sax' },
+    synth: { ...{ ...base, cutoff: 2400, resonance: 1.2, drumKit: '808', bassSound: 'sub', chordSound: 'rhodes', leadSound: 'bell', chordGate: 3, reverb: 0.35, delay: 0.18, sidechain: 0.12, kickTune: 50, kickDecay: 0.45, percSound: 'conga' }, era: 'modern', drumKit: 'modern', bassSound: 'upright', chordSound: 'grand', leadSound: 'sax' },
     color: '#a78bfa',
   },
   'drum-and-bass': {
@@ -264,7 +264,7 @@ export const GENRES: Record<GenreId, GenreInfo> = {
     ],
     roots: [45, 46, 43],
     classic: { ...base, cutoff: 1900, resonance: 2, bassSound: 'organ', chordSound: 'organ', leadSound: 'pluck', chordGate: 0.75, reverb: 0.3, delay: 0.2, sidechain: 0.3, kickTune: 52, kickDecay: 0.32, percSound: 'rim' },
-    synth: { ...{ ...base, cutoff: 1900, resonance: 2, bassSound: 'organ', chordSound: 'organ', leadSound: 'pluck', chordGate: 0.75, reverb: 0.3, delay: 0.2, sidechain: 0.3, kickTune: 52, kickDecay: 0.32, percSound: 'rim' }, era: 'modern', drumKit: 'modern', chordSound: 'vocal', percSound: 'tambourine' },
+    synth: { ...{ ...base, cutoff: 1900, resonance: 2, bassSound: 'organ', chordSound: 'organ', leadSound: 'pluck', chordGate: 0.75, reverb: 0.3, delay: 0.2, sidechain: 0.3, kickTune: 52, kickDecay: 0.32, percSound: 'rim' }, era: 'modern', drumKit: 'modern', chordSound: 'brass', percSound: 'tambourine' },
     color: '#34d399',
   },
   dubstep: {

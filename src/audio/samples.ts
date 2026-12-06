@@ -23,6 +23,10 @@ const GROUPS = {
   clave: ['clave1', 'clave2'],
   woodblock: ['woodblock'],
   triangle: ['triangle'],
+  upright: ['ubass-28', 'ubass-31', 'ubass-34', 'ubass-38', 'ubass-42', 'ubass-45', 'ubass-49'],
+  strings: ['strings-48', 'strings-52', 'strings-55', 'strings-59', 'strings-62', 'strings-66', 'strings-69', 'strings-72', 'strings-76', 'strings-79'],
+  trombone: ['brass-tbn-41', 'brass-tbn-46', 'brass-tbn-53', 'brass-tbn-58', 'brass-tbn-62'],
+  trumpet: ['brass-tpt-53', 'brass-tpt-57', 'brass-tpt-60', 'brass-tpt-63', 'brass-tpt-65', 'brass-tpt-67', 'brass-tpt-70', 'brass-tpt-74', 'brass-tpt-77', 'brass-tpt-81', 'brass-tpt-84'],
 } as const
 
 export type SampleGroup = keyof typeof GROUPS
@@ -33,6 +37,10 @@ export const PITCHED = {
   vibes: [48, 52, 55, 59, 62, 65, 69, 72],
   marimba: [53, 60, 67, 71, 77, 84],
   sax: [58, 60, 64, 66, 70, 72, 76],
+  upright: [28, 31, 34, 38, 42, 45, 49],
+  strings: [48, 52, 55, 59, 62, 66, 69, 72, 76, 79],
+  trombone: [41, 46, 53, 58, 62],
+  trumpet: [53, 57, 60, 63, 65, 67, 70, 74, 77, 81, 84],
 } as const
 
 export type PitchedGroup = keyof typeof PITCHED
