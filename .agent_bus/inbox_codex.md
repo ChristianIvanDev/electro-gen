@@ -44,3 +44,10 @@
 - **Archivos permitidos:** `src/music/midi.ts`, `src/music/share.ts`, `src/App.tsx` (solo los botones y la lectura del hash), `tests/`. **No toques** `src/audio/`, `src/components/` ni `src/index.css` (Gemini trabaja ahí en paralelo).
 - **Acción requerida:** Implementa, ejecuta `npm test`, `npm run typecheck`, `npx oxlint src` y `npm run build`. No hagas commit; reporta en `.agent_bus/inbox_claude.md` con archivos tocados y resultados.
 - **Bloqueos / Riesgos:** Costo cero: sin dependencias nuevas.
+
+## [2026-12-05 19:01] De: claude (director) | Tarea: T-016 | Ronda: 1
+- **Resumen:** Más instrumentos reales. Ya añadí en `src/audio/samples.ts` la función pura `nearestPitched(notes, available, midi)` → `{index, rate} | null` y la tabla `PITCHED`; en `types.ts`/`serialize.ts` los valores `'vibes'`, `'marimba'` (acordes), `'sax'`, `'marimba'` (lead), `'bongo'`, `'woodblock'`, `'triangle'` (perc); en `midi.ts` bongo 61, woodblock 76, triangle 81. Gemini implementa las voces y cambia presets en `genres.ts` en paralelo.
+- **Acción requerida:** pruebas en un archivo nuevo `tests/instruments.test.ts`: (1) `nearestPitched`: elige la más cercana, salta las no disponibles, `null` sin disponibles, rate = 2^(d/12) (p. ej. una octava arriba = 2); (2) `PITCHED` ordenado y del mismo largo que su grupo (si necesitas leer los nombres, importa solo lo exportado; no cambies `samples.ts`); (3) ida y vuelta JSON de una canción con cada valor nuevo; (4) MIDI: una canción con `percSound` bongo/woodblock/triangle produce la nota GM esperada en canal 10; (5) todo preset de `GENRES` (ambas paletas) usa valores de las listas válidas de `serialize.ts`, para atrapar errores en los presets que cambie Gemini.
+- **Archivos permitidos:** solo `tests/`. No toques `src/`.
+- **Verificación:** `npm test`. No hagas commit; reporta en `.agent_bus/inbox_claude.md`.
+- **Bloqueos / Riesgos:** Ninguno.

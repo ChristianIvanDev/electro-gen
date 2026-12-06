@@ -20,3 +20,11 @@ Se recortaron, se pasaron a mono y se normalizaron para electro-gen.
 | snare1–3 | Snare Drum, Modern 1/Snare2_HitSN_v5_rr1–2, v7_rr1 |
 | crash | Suspended Cymbal 1/susCymb1_hit_f1 |
 | piano-48…72 | Grand Piano, Kawai/Sustains/GPiano_sus_C3, E3, G#3, C4, E4, G#4, C5 _v3_rr1_Player |
+| vibes-48…72 | Vibraphone/Hard Mallets/Vibes_hard_C3, E3, G3, B3, D4, F4, A4, C5 _v3_rr1_Main |
+| marimba-53…84 | Marimba/Marimba_hit_Outrigger_F3, C4, G4, B4, F5, C6 _loud_01 |
+| sax-58…76 | Tenor Saxophone/BrettTenor_NV_Main_A#3, C4, E4, F#4, A#4, C5, E5 _vl3_rr1 |
+| tom-low / mid / high | Legacy Toms/tenor_ff_rr1, tenorH_ff_rr1, tenorH_ff_rr2 |
+| bongo-low / high / mute | Bongos/BongoL_Hit1_v3_rr1, BongoH_Hit1_v3_rr1, BongoH_HitMuted1_v3_rr1 _Mid |
+| clave1–2 | Claves/Claves1_Hit_v3_rr1, Claves2_Hit_v3_rr1 _Mid |
+| woodblock | Woodblock/wood_click_f_rr1 |
+| triangle | Triangles/Triangle1_Hit_v1_rr1_Mid |

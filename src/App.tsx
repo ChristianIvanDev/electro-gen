@@ -633,9 +633,12 @@ const PERC_OPTIONS: Opt<Song['synth']['percSound']> = [
   ['shaker', 'Shaker'],
   ['conga', 'Congas'],
   ['cowbell', 'Cowbell'],
-  ['rim', 'Rim / clave'],
-  ['tom', 'Toms'],
+  ['rim', 'Claves'],
+  ['tom', 'Toms (reales)'],
   ['tambourine', 'Pandereta'],
+  ['bongo', 'Bongós'],
+  ['woodblock', 'Woodblock'],
+  ['triangle', 'Triángulo'],
 ]
 const BASS_OPTIONS: Opt<Song['synth']['bassSound']> = [
   ['fm', 'FM moderno'],
@@ -655,6 +658,8 @@ const CHORD_OPTIONS: Opt<Song['synth']['chordSound']> = [
   ['juno', 'Pad Juno'],
   ['rhodes', 'Rhodes'],
   ['grand', 'Piano de cola (real)'],
+  ['vibes', 'Vibráfono (real)'],
+  ['marimba', 'Marimba (real)'],
   ['piano', 'Piano house M1'],
   ['organ', 'Órgano'],
   ['supersaw', 'Supersaw'],
@@ -669,6 +674,8 @@ const LEAD_OPTIONS: Opt<Song['synth']['leadSound']> = [
   ['bell', 'Campana FM'],
   ['hoover', 'Hoover'],
   ['sine', 'Seno suave'],
+  ['sax', 'Saxofón tenor (real)'],
+  ['marimba', 'Marimba (real)'],
 ]
 const WAVE_OPTIONS: Opt<Song['synth']['bassWave']> = [
   ['sawtooth', 'Sierra'],

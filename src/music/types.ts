@@ -53,10 +53,10 @@ export type ChordSize = 3 | 4 | 5
 /** Caja de ritmos que inspira la síntesis de la batería. */
 export type DrumKit = 'modern' | '909' | '808' | '707' | 'gabber'
 export type ClapSound = 'clap' | 'snare' | 'rim'
-export type PercSound = 'shaker' | 'conga' | 'cowbell' | 'rim' | 'tom' | 'tambourine'
+export type PercSound = 'shaker' | 'conga' | 'cowbell' | 'rim' | 'tom' | 'tambourine' | 'bongo' | 'woodblock' | 'triangle'
 export type BassSound = 'fm' | 'growl' | 'acid303' | 'sub' | 'reese' | 'organ' | 'rolling' | 'wobble' | 'rumble'
-export type ChordSound = 'widepad' | 'vocal' | 'futurepluck' | 'juno' | 'rhodes' | 'organ' | 'piano' | 'grand' | 'supersaw' | 'dubstab' | 'hoover' | 'pluck'
-export type LeadSound = 'pluck' | 'acid' | 'supersaw' | 'bell' | 'hoover' | 'sine'
+export type ChordSound = 'widepad' | 'vocal' | 'futurepluck' | 'juno' | 'rhodes' | 'organ' | 'piano' | 'grand' | 'vibes' | 'marimba' | 'supersaw' | 'dubstab' | 'hoover' | 'pluck'
+export type LeadSound = 'pluck' | 'acid' | 'supersaw' | 'bell' | 'hoover' | 'sine' | 'sax' | 'marimba'
 
 /** Paleta: moderna (capas, estéreo, procesado) o clásica (máquinas analógicas de los 80/90). */
 export type SoundEra = 'modern' | 'classic'

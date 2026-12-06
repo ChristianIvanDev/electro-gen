@@ -40,7 +40,7 @@ interface Rig {
   riser: { src: AudioBufferSourceNode; gain: GainNode } | null
   kickShaper: WaveShaperNode
   bass: V.MonoVoice | null
-  lead: V.MonoVoice | null
+  lead: V.LeadVoice | null
   voiceKeys: { bass: string; lead: string }
   openHat: GainNode | null
   held: { bass: boolean; lead: boolean }
@@ -194,7 +194,10 @@ function syncVoices(rig: Rig, synth: Synth) {
   }
   if (rig.voiceKeys.lead !== synth.leadSound) {
     rig.lead?.dispose()
-    rig.lead = new V.MonoVoice(rig.ctx, V.leadSpec(synth.leadSound))
+    rig.lead =
+      synth.leadSound === 'sax' || synth.leadSound === 'marimba'
+        ? new V.SampleLead(rig.ctx, synth.leadSound)
+        : new V.MonoVoice(rig.ctx, V.leadSpec(synth.leadSound))
     rig.lead.output.connect(rig.inputs.lead)
     rig.voiceKeys.lead = synth.leadSound
     rig.held.lead = false

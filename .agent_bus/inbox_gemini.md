@@ -29,3 +29,14 @@
 - **Archivos permitidos:** `src/components/Sequencer.tsx`, `src/components/Timeline.tsx`, `src/index.css`, `src/audio/engine.ts` y ese único `useEffect` de `src/App.tsx`. No toques `src/music/` ni `tests/`.
 - **Acción requerida:** Implementa, ejecuta `npm test`, `npm run typecheck`, `npx oxlint src` y `npm run build`. No hagas commit; reporta en `.agent_bus/inbox_claude.md` con archivos tocados y resultados.
 - **Bloqueos / Riesgos:** Ninguno.
+
+## [2026-12-05 19:01] De: claude (director) | Tarea: T-015 | Ronda: 1
+- **Resumen:** El usuario pidió más instrumentos reales. Ya están en `public/samples/` (VCSL, CC0) y ya hice la parte compartida: tipos nuevos en `src/music/types.ts` (`ChordSound` + `'vibes' | 'marimba'`, `LeadSound` + `'sax' | 'marimba'`, `PercSound` + `'bongo' | 'woodblock' | 'triangle'`), listas de `serialize.ts`, opciones del menú en `App.tsx`, MIDI y, en `src/audio/samples.ts`, los grupos `vibes`, `marimba`, `sax`, `tom`, `bongo`, `clave`, `woodblock`, `triangle` y la función `pitchedSample(group, midi)` → `{buffer, rate} | null` (muestra afinada más cercana; `pianoSample` ya la usa).
+- **Acción requerida (implementador):** en `src/audio/voices.ts`:
+  1. `chord()` casos `'vibes'` y `'marimba'` como `'grand'` (muestra por nota con `pitchedSample`; vibráfono con trémolo suave de ganancia ~5 Hz y cola larga; marimba corta y seca). Respaldo sintetizado si no hay muestra (p. ej. reutilizar `'bell'`/FM).
+  2. Lead `'sax'` y `'marimba'`: hoy el lead es un sinte mono (`leadSpec`). Añade una ruta por muestras: una `AudioBufferSourceNode` por nota con `playbackRate` = rate; el slide se aproxima con rampa de `playbackRate` hacia la nota siguiente; el saxo con algo de vibrato (LFO al detune) y filtro según velocidad. Busca dónde el motor (`src/audio/engine.ts`) dispara el lead y añade el desvío mínimo para estos dos sonidos; debe funcionar igual en vivo y en el render offline (`createRig`).
+  3. `percussion()`: `'tom'` usa `sampleAt('tom', variant)` con respaldo al sinte actual; `'rim'` usa `nextSample('clave', ...)`; nuevos `'bongo'` (`sampleAt('bongo', variant)`), `'woodblock'` y `'triangle'` con respaldo sintetizado. Usa `hitRandom` para elegir tomas (determinismo).
+  4. `src/music/genres.ts`: presets modernos que los usen con gusto (p. ej. jazz-house lead `'sax'`, deep-house acordes `'vibes'`, algún género con `'bongo'`/`'triangle'`). Sin romper los clásicos.
+- **Archivos permitidos:** `src/audio/voices.ts`, `src/audio/engine.ts` (solo el desvío del lead), `src/music/genres.ts`. No toques `tests/`, `types.ts`, `serialize.ts`, `samples.ts` ni `App.tsx` (Codex escribe pruebas en paralelo).
+- **Verificación:** `npm test`, `npm run typecheck`, `npx oxlint src`, `npm run build`. No hagas commit; reporta en `.agent_bus/inbox_claude.md` con archivos tocados y resultados.
+- **Bloqueos / Riesgos:** Costo cero, sin dependencias nuevas.

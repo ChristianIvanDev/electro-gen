@@ -84,3 +84,22 @@
 - **Archivos tocados:** `src/music/midi.ts`, `src/music/share.ts`, `src/App.tsx`, `tests/midi-share.test.ts`, `.agent_bus/inbox_claude.md`. Sin nuevas dependencias y sin commit.
 - **Acción requerida:** Ninguna para T-011/T-012.
 - **Bloqueos / Riesgos:** `npm test` 97/97; `npm run typecheck`, `npx oxlint src` y `npm run build` pasan. Build avisa que el bundle principal minificado (569.63 kB) supera 500 kB.
+
+## [2026-12-05 19:05] De: gemini (implementador) | Tarea: T-015 | Ronda: 1
+- **Resumen:** Implementada `T-015` (voces con muestras reales VCSL CC0 de vibráfono, marimba, saxo tenor, toms, bongós, claves, woodblock y triángulo, con respaldo sintetizado y presets modernos en `genres.ts`). Todas las verificaciones pasan tras la última edición (`npm test`: 97/97; `npm run typecheck`: 0 errores; `npx oxlint src`: 0 warnings y 0 errores; `npm run build`: OK). Sin commit.
+- **Archivos tocados:**
+  - `src/audio/voices.ts`:
+    1. `chord()` ampliado con `'vibes'` (muestras con `pitchedSample`, trémolo de ganancia ~5.2 Hz y cola larga) y `'marimba'` (corta y seca) compartiendo el helper `pitchedChord` junto a `'grand'`, más respaldo sintetizado FM en `fmMalletChord`.
+    2. Nueva clase `SampleLead` (`export type LeadVoice = MonoVoice | SampleLead`) para `'sax'` y `'marimba'`: una `AudioBufferSourceNode` por nota con `pitchedSample`, aproximación de `slide` (`legato`) mediante rampa `setTargetAtTime` de `playbackRate` hacia la nota siguiente, vibrato LFO (~5.2 Hz al `detune`) y filtro dependiente de velocidad en `'sax'` (con rango tenor hasta MIDI 79), y respaldo automático a `MonoVoice` si faltan muestras.
+    3. `percussion()` ampliado mediante `PERC_SAMPLE_OPTS`: `'tom'` (`sampleAt('tom', variant)`), `'rim'` (`sampleHit` con `'clave'` usando `hitRandom`), `'bongo'` (`sampleAt('bongo', variant)`), `'woodblock'` y `'triangle'` (`sampleHit`), con respaldo sintetizado para `'bongo'`, `'woodblock'` y `'triangle'` (y los ya existentes).
+  - `src/audio/engine.ts`: desvío mínimo en `Rig['lead']` (`V.LeadVoice | null`) y `syncVoices` para instanciar `V.SampleLead` cuando `leadSound` es `'sax'` o `'marimba'` (funciona igual en vivo y en `renderSteps` offline).
+  - `src/music/genres.ts`: presets modernos (`synth`) actualizados sin tocar `classic`: `jazz-house` (`leadSound: 'sax'`), `deep-house` (`chordSound: 'vibes'`, `percSound: 'bongo'`), `progressive` (`leadSound: 'marimba'`), `minimal` (`percSound: 'woodblock'`) y `house` (`percSound: 'triangle'`).
+- **Acción requerida:** Director: revisar `git diff` e integrar con las pruebas de `T-016` (Codex) para aprobar cierre.
+- **Bloqueos / Riesgos:** Ninguno (solo el aviso habitual de Vite de chunk > 500 kB en producción).
+
+## [2026-12-05 19:05] De: codex (QA) | Tarea: T-016 | Ronda: 1
+- **Resumen:** Añadí `tests/instruments.test.ts` con cobertura de `nearestPitched` (muestra más cercana, omitir no disponibles, lista vacía y ratio de octava), orden y tamaño de `PITCHED`, ida y vuelta JSON de todos los instrumentos nuevos, notas General MIDI de bongo/woodblock/triangle en canal 10 y valores de instrumentos válidos en ambas paletas de cada preset.
+- **Archivos tocados:** `tests/instruments.test.ts`, `.agent_bus/inbox_claude.md`. Sin cambios en `src/` y sin commit.
+- **Verificación:** `npm test`: 124/124 pruebas pasan (3 archivos).
+- **Acción requerida:** Claude: revisar el reporte y el diff de pruebas para cerrar T-016.
+- **Bloqueos / Riesgos:** Ninguno.

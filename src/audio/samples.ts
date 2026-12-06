@@ -15,12 +15,41 @@ const GROUPS = {
   snare: ['snare1', 'snare2', 'snare3'],
   crash: ['crash'],
   piano: ['piano-48', 'piano-52', 'piano-56', 'piano-60', 'piano-64', 'piano-68', 'piano-72'],
+  vibes: ['vibes-48', 'vibes-52', 'vibes-55', 'vibes-59', 'vibes-62', 'vibes-65', 'vibes-69', 'vibes-72'],
+  marimba: ['marimba-53', 'marimba-60', 'marimba-67', 'marimba-71', 'marimba-77', 'marimba-84'],
+  sax: ['sax-58', 'sax-60', 'sax-64', 'sax-66', 'sax-70', 'sax-72', 'sax-76'],
+  tom: ['tom-low', 'tom-mid', 'tom-high'],
+  bongo: ['bongo-low', 'bongo-high', 'bongo-mute'],
+  clave: ['clave1', 'clave2'],
+  woodblock: ['woodblock'],
+  triangle: ['triangle'],
 } as const
 
 export type SampleGroup = keyof typeof GROUPS
 
-/** Nota MIDI de cada muestra de piano, en el mismo orden que GROUPS.piano. */
-const PIANO_NOTES = [48, 52, 56, 60, 64, 68, 72]
+/** Instrumentos afinados: nota MIDI de cada muestra, en el mismo orden que GROUPS. */
+export const PITCHED = {
+  piano: [48, 52, 56, 60, 64, 68, 72],
+  vibes: [48, 52, 55, 59, 62, 65, 69, 72],
+  marimba: [53, 60, 67, 71, 77, 84],
+  sax: [58, 60, 64, 66, 70, 72, 76],
+} as const
+
+export type PitchedGroup = keyof typeof PITCHED
+
+/**
+ * Índice de la muestra disponible más cercana a `midi` y la velocidad de reproducción que la
+ * afina (2^(semitonos/12)). Función pura: `available[i]` dice si la muestra i se cargó.
+ */
+export function nearestPitched(notes: readonly number[], available: readonly boolean[], midi: number): { index: number; rate: number } | null {
+  let best = -1
+  for (let i = 0; i < notes.length; i++) {
+    if (!available[i]) continue
+    if (best < 0 || Math.abs(notes[i] - midi) < Math.abs(notes[best] - midi)) best = i
+  }
+  if (best < 0) return null
+  return { index: best, rate: Math.pow(2, (midi - notes[best]) / 12) }
+}
 
 let bank: Map<string, AudioBuffer> | null = null
 let loading: Promise<boolean> | null = null
@@ -79,15 +108,15 @@ export function sampleAt(group: SampleGroup, index: number): AudioBuffer | null 
   return bank.get(list[((index % list.length) + list.length) % list.length]) ?? null
 }
 
+/** Muestra más cercana de un instrumento afinado y la velocidad para afinarla. */
+export function pitchedSample(group: PitchedGroup, midi: number): { buffer: AudioBuffer; rate: number } | null {
+  if (!bank) return null
+  const names = GROUPS[group]
+  const hit = nearestPitched(PITCHED[group], names.map((n) => bank!.has(n)), midi)
+  return hit ? { buffer: bank.get(names[hit.index])!, rate: hit.rate } : null
+}
+
 /** Muestra de piano más cercana a la nota y la velocidad de reproducción para afinarla. */
 export function pianoSample(midi: number): { buffer: AudioBuffer; rate: number } | null {
-  if (!bank) return null
-  let best = -1
-  for (let i = 0; i < PIANO_NOTES.length; i++) {
-    if (!bank.has(GROUPS.piano[i])) continue
-    if (best < 0 || Math.abs(PIANO_NOTES[i] - midi) < Math.abs(PIANO_NOTES[best] - midi)) best = i
-  }
-  if (best < 0) return null
-  const buffer = bank.get(GROUPS.piano[best])!
-  return { buffer, rate: Math.pow(2, (midi - PIANO_NOTES[best]) / 12) }
+  return pitchedSample('piano', midi)
 }

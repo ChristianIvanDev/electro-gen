@@ -74,6 +74,9 @@ function percussionNote(song: Song, track: TrackId, step: Step): number {
     case 'tambourine': return 54
     case 'tom': return 50
     case 'shaker': return 82
+    case 'bongo': return 61
+    case 'woodblock': return 76
+    case 'triangle': return 81
   }
 }
 

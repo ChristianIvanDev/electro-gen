@@ -4,7 +4,7 @@
  * Todo funciona igual en un AudioContext en vivo y en un OfflineAudioContext.
  */
 import type { BassSound, ChordSound, ClapSound, DrumKit, LeadSound, PercSound } from '../music/types'
-import { nextSample, pianoSample, sampleAt, type SampleGroup } from './samples'
+import { nextSample, pitchedSample, sampleAt, type PitchedGroup, type SampleGroup } from './samples'
 
 export type Ctx = BaseAudioContext
 
@@ -365,24 +365,31 @@ export function hat(ctx: Ctx, out: AudioNode, noiseBuf: AudioBuffer, t: number, 
   return g
 }
 
+const PERC_SAMPLE_OPTS: Partial<Record<PercSound, { group: SampleGroup; gain: number; opts: SampleOpts; pitched?: boolean }>> = {
+  shaker: { group: 'shaker', gain: 0.55, opts: { side: 0, highpass: 1500 } },
+  conga: { group: 'conga', gain: 0.75, opts: { highpass: 80 }, pitched: true },
+  tom: { group: 'tom', gain: 0.85, opts: { highpass: 60 }, pitched: true },
+  bongo: { group: 'bongo', gain: 0.8, opts: { highpass: 120 }, pitched: true },
+  cowbell: { group: 'cowbell', gain: 0.4, opts: { length: 0.3 } },
+  tambourine: { group: 'tambourine', gain: 0.45, opts: { highpass: 900, length: 0.45 } },
+  rim: { group: 'clave', gain: 0.65, opts: { highpass: 500 } },
+  woodblock: { group: 'woodblock', gain: 0.7, opts: { highpass: 350 } },
+  triangle: { group: 'triangle', gain: 0.48, opts: { highpass: 1600, length: 0.7 } },
+}
+
 export function percussion(ctx: Ctx, dest: AudioNode, noiseBuf: AudioBuffer, t: number, vel: number, sound: PercSound, variant: number, side = 0, real = false) {
   if (real) {
-    // Percusión grabada: shaker, congas (grave/media/aguda), cowbell y pandereta reales.
-    const v = ((variant % 3) + 3) % 3
-    const hit =
-      sound === 'shaker'
-        ? sampleHit(ctx, dest, 'shaker', t, vel * 0.55, { side, highpass: 1500 })
-        : sound === 'conga'
-          ? (() => {
-              const b = sampleAt('conga', v)
-              return b ? playBuffer(ctx, dest, b, t, vel * 0.75, { side, humanize: true, highpass: 80 }) : null
-            })()
-          : sound === 'cowbell'
-            ? sampleHit(ctx, dest, 'cowbell', t, vel * 0.4, { side, length: 0.3 })
-            : sound === 'tambourine'
-              ? sampleHit(ctx, dest, 'tambourine', t, vel * 0.45, { side, highpass: 900, length: 0.45 })
-              : null
-    if (hit) return
+    const cfg = PERC_SAMPLE_OPTS[sound]
+    if (cfg) {
+      const opts: SampleOpts = { ...cfg.opts, side }
+      const hit = cfg.pitched
+        ? (() => {
+            const b = sampleAt(cfg.group, variant)
+            return b ? playBuffer(ctx, dest, b, t, vel * cfg.gain, { humanize: true, ...opts }) : null
+          })()
+        : sampleHit(ctx, dest, cfg.group, t, vel * cfg.gain, opts)
+      if (hit) return
+    }
   }
   const out = side ? pan(ctx, side) : dest
   if (side) out.connect(dest)
@@ -432,6 +439,34 @@ export function percussion(ctx: Ctx, dest: AudioNode, noiseBuf: AudioBuffer, t: 
       const g = vca(ctx)
       perc(g.gain, t, vel * 0.8, 0.001, 0.35)
       o.connect(g).connect(out)
+      return
+    }
+    case 'bongo': {
+      const idx = ((variant % 3) + 3) % 3
+      const base = [310, 440, 260][idx]
+      const o = osc(ctx, 'sine', base * 1.28, t, t + 0.25)
+      o.frequency.exponentialRampToValueAtTime(base, t + 0.025)
+      const g = vca(ctx)
+      perc(g.gain, t, vel * 0.78, 0.001, idx === 2 ? 0.045 : 0.12)
+      o.connect(g).connect(out)
+      return
+    }
+    case 'woodblock': {
+      const base = [820, 960, 1120][((variant % 3) + 3) % 3]
+      const bp = filter(ctx, 'bandpass', base, 8)
+      const o = osc(ctx, 'triangle', base * 1.15, t, t + 0.1)
+      o.frequency.exponentialRampToValueAtTime(base, t + 0.015)
+      const g = vca(ctx)
+      perc(g.gain, t, vel * 1.1, 0.0006, 0.05)
+      o.connect(bp).connect(g).connect(out)
+      return
+    }
+    case 'triangle': {
+      const hp = filter(ctx, 'highpass', 1400)
+      const g = vca(ctx)
+      perc(g.gain, t, vel * 0.42, 0.0008, 0.5)
+      for (const fr of [1480, 2240, 3190, 4420]) osc(ctx, 'sine', fr, t, t + 0.65).connect(hp)
+      hp.connect(g).connect(out)
       return
     }
     default:
@@ -698,7 +733,231 @@ export class MonoVoice {
   }
 }
 
+export type LeadVoice = MonoVoice | SampleLead
+
+/**
+ * Voz monofónica por muestras grabadas para lead ('sax' y 'marimba').
+ * Aproxima slides con rampa de playbackRate y cae a MonoVoice si faltan muestras.
+ */
+export class SampleLead {
+  readonly output: GainNode
+  readonly spec: { gate: number }
+  private ctx: Ctx
+  private group: 'sax' | 'marimba'
+  private filter: BiquadFilterNode
+  private amp: GainNode
+  private cutoff = 6000
+  private vibOsc: OscillatorNode | null = null
+  private vibGain: GainNode | null = null
+  private active: { src: AudioBufferSourceNode; baseRate: number; baseMidi: number; stopAt: number } | null = null
+  private fallback: MonoVoice | null = null
+
+  constructor(ctx: Ctx, group: 'sax' | 'marimba') {
+    this.ctx = ctx
+    this.group = group
+    this.spec = { gate: group === 'sax' ? 0.92 : 0.72 }
+    this.output = ctx.createGain()
+    this.output.gain.value = group === 'sax' ? 1.1 : 0.7
+    this.filter = filter(ctx, 'lowpass', 6000, 0.8)
+    this.amp = vca(ctx)
+    this.amp.connect(this.filter).connect(this.output)
+
+    if (group === 'sax') {
+      this.vibOsc = ctx.createOscillator()
+      this.vibOsc.type = 'sine'
+      this.vibOsc.frequency.value = 5.2
+      this.vibGain = ctx.createGain()
+      this.vibGain.gain.value = 0
+      this.vibOsc.connect(this.vibGain)
+      this.vibOsc.start()
+    }
+  }
+
+  setParams(cutoff: number, resonance: number, bpm: number, now: number) {
+    this.cutoff = cutoff
+    this.filter.frequency.setTargetAtTime(Math.min(16000, Math.max(250, cutoff)), now, 0.03)
+    this.filter.Q.setTargetAtTime(Math.min(6, Math.max(0.5, resonance * 0.25)), now, 0.02)
+    this.fallback?.setParams(cutoff, resonance, bpm, now)
+  }
+
+  private ensureFallback(): MonoVoice {
+    if (!this.fallback) {
+      this.fallback = new MonoVoice(this.ctx, leadSpec(this.group === 'sax' ? 'sine' : 'bell'))
+      this.fallback.output.connect(this.output)
+    }
+    return this.fallback
+  }
+
+  noteOn(t: number, freq: number, vel: number, accent: boolean, legato: boolean) {
+    let midi = Math.round(69 + 12 * Math.log2(freq / 440))
+    if (this.group === 'sax') while (midi > 79) midi -= 12
+
+    const hit = pitchedSample(this.group, midi)
+    if (!hit) {
+      this.stopActive(t)
+      this.ensureFallback().noteOn(t, freq, vel, accent, legato)
+      return
+    }
+
+    if (legato && this.active && t < this.active.stopAt - 0.05) {
+      const targetRate = this.active.baseRate * Math.pow(2, (midi - this.active.baseMidi) / 12)
+      this.active.src.playbackRate.cancelScheduledValues(t)
+      this.active.src.playbackRate.setTargetAtTime(targetRate, t, 0.025)
+      if (this.group === 'sax') {
+        const targetCutoff = Math.min(this.cutoff, (1400 + vel * 5500) * (accent ? 1.25 : 1))
+        this.filter.frequency.setTargetAtTime(Math.max(250, targetCutoff), t, 0.02)
+      }
+      return
+    }
+
+    this.stopActive(t + 0.015)
+    const src = this.ctx.createBufferSource()
+    src.buffer = hit.buffer
+    src.playbackRate.setValueAtTime(hit.rate, t)
+    if (this.vibGain) {
+      const vib = this.vibGain
+      vib.connect(src.detune)
+      // Suelta la conexión al terminar: en una canción de 60 min no se acumulan nodos.
+      src.onended = () => {
+        try {
+          vib.disconnect(src.detune)
+        } catch {
+          // ya desconectado
+        }
+      }
+      vib.gain.cancelScheduledValues(t)
+      vib.gain.setValueAtTime(0, t)
+      vib.gain.setTargetAtTime(accent ? 18 : 12, t + 0.1, 0.08)
+    }
+    src.connect(this.amp)
+
+    const peak = accent ? vel * 1.2 : vel
+    const g = this.amp.gain
+    g.cancelScheduledValues(t)
+    g.setValueAtTime(MIN, t)
+    g.linearRampToValueAtTime(peak, t + (this.group === 'sax' ? 0.018 : 0.002))
+    if (this.group === 'marimba') g.setTargetAtTime(peak * 0.2, t + 0.02, 0.12)
+    else g.setTargetAtTime(peak * 0.85, t + 0.03, 0.08)
+
+    const baseCut = this.group === 'sax' ? (1400 + vel * 5500) * (accent ? 1.25 : 1) : 2400 + vel * 6500
+    this.filter.frequency.cancelScheduledValues(t)
+    this.filter.frequency.setTargetAtTime(Math.max(250, Math.min(this.cutoff, baseCut)), t, 0.01)
+
+    const stopAt = t + hit.buffer.duration / hit.rate
+    src.start(t)
+    src.stop(stopAt)
+    this.active = { src, baseRate: hit.rate, baseMidi: midi, stopAt }
+  }
+
+  noteOff(t: number) {
+    this.fallback?.noteOff(t)
+    this.amp.gain.cancelScheduledValues(t)
+    this.amp.gain.setTargetAtTime(MIN, t, this.group === 'sax' ? 0.045 : 0.035)
+  }
+
+  private stopActive(when: number) {
+    if (!this.active) return
+    try {
+      this.active.src.stop(when)
+    } catch {
+      // ya parado
+    }
+    this.active = null
+  }
+
+  silence(now: number) {
+    this.fallback?.silence(now)
+    this.amp.gain.cancelScheduledValues(now)
+    this.amp.gain.setTargetAtTime(0, now, 0.01)
+    this.stopActive(now + 0.05)
+  }
+
+  dispose() {
+    const now = this.ctx.currentTime
+    this.silence(now)
+    this.fallback?.dispose()
+    try {
+      this.vibOsc?.stop(now + 0.1)
+    } catch {
+      // ya parado
+    }
+    setTimeout(() => this.output.disconnect(), 200)
+  }
+}
+
 // ------------------------------------------------------ Acordes (polifónico)
+
+interface PitchedChordOpts {
+  group: PitchedGroup
+  gainMul: number
+  filterBase: number
+  filterVel: number
+  releaseStart: number
+  releaseTc: number
+  tail: number
+  tremolo?: boolean
+}
+
+function fmMalletChord(ctx: Ctx, out: AudioNode, t: number, freqs: number[], dur: number, vel: number, vibes: boolean) {
+  const perNote = vel / Math.sqrt(freqs.length)
+  const end = t + dur
+  let dest: AudioNode = out
+  if (vibes) {
+    const trem = ctx.createGain()
+    trem.gain.value = 0.86
+    trem.connect(out)
+    const lfoGain = ctx.createGain()
+    lfoGain.gain.value = 0.14
+    osc(ctx, 'sine', 5.2, t, Math.max(end, t + 0.35) + 2.2).connect(lfoGain).connect(trem.gain)
+    dest = trem
+  }
+  for (const fr of freqs) {
+    const stop = vibes ? Math.max(end, t + 0.35) + 2.0 : t + 0.55
+    const car = osc(ctx, 'sine', fr, t, stop)
+    const mod = osc(ctx, 'sine', fr * (vibes ? 3.5 : 4), t, t + 0.35)
+    const mg = ctx.createGain()
+    mg.gain.setValueAtTime(fr * (vibes ? 2.4 : 3.2), t)
+    mg.gain.setTargetAtTime(0, t, vibes ? 0.18 : 0.05)
+    mod.connect(mg).connect(car.frequency)
+    const g = vca(ctx)
+    g.gain.setValueAtTime(MIN, t)
+    g.gain.linearRampToValueAtTime(perNote, t + 0.002)
+    g.gain.setTargetAtTime(MIN, vibes ? Math.max(end, t + 0.35) : t + 0.02, vibes ? 0.55 : 0.09)
+    car.connect(g).connect(dest)
+  }
+}
+
+function pitchedChord(ctx: Ctx, out: AudioNode, t: number, freqs: number[], vel: number, o: PitchedChordOpts): boolean {
+  const perNote = vel / Math.sqrt(freqs.length)
+  let dest: AudioNode = out
+  if (o.tremolo) {
+    const trem = ctx.createGain()
+    trem.gain.value = 0.86
+    trem.connect(out)
+    const lfoGain = ctx.createGain()
+    lfoGain.gain.value = 0.14
+    osc(ctx, 'sine', 5.2, t, o.releaseStart + o.tail + 0.1).connect(lfoGain).connect(trem.gain)
+    dest = trem
+  }
+  let played = false
+  for (const fr of freqs) {
+    const midi = Math.round(69 + 12 * Math.log2(fr / 440))
+    const s = pitchedSample(o.group, midi)
+    if (!s) break
+    played = true
+    const src = ctx.createBufferSource()
+    src.buffer = s.buffer
+    src.playbackRate.value = s.rate
+    const tone = filter(ctx, 'lowpass', o.filterBase + vel * o.filterVel, 0.5)
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(perNote * o.gainMul, t)
+    g.gain.setTargetAtTime(MIN, o.releaseStart, o.releaseTc)
+    src.connect(tone).connect(g).connect(dest)
+    src.start(t)
+    src.stop(Math.min(t + s.buffer.duration / s.rate, o.releaseStart + o.tail))
+  }
+  return played
+}
 
 /**
  * Dispara un acorde completo. Cada nota crea sus osciladores y se destruye al
@@ -849,27 +1108,22 @@ export function chord(
     }
     case 'grand': {
       // Piano de cola real (Kawai, CC0): cada nota es la muestra más cercana afinada.
-      let played = false
-      for (const fr of freqs) {
-        const midi = Math.round(69 + 12 * Math.log2(fr / 440))
-        const s = pianoSample(midi)
-        if (!s) break
-        played = true
-        const src = ctx.createBufferSource()
-        src.buffer = s.buffer
-        src.playbackRate.value = s.rate
-        // Más fuerte = más brillante, como un piano de verdad.
-        const tone = filter(ctx, 'lowpass', 1800 + vel * 9000, 0.5)
-        const g = ctx.createGain()
-        g.gain.setValueAtTime(perNote * 1.25, t)
-        g.gain.setTargetAtTime(MIN, Math.max(end, t + 0.12), 0.18)
-        src.connect(tone).connect(g).connect(out)
-        src.start(t)
-        src.stop(Math.min(t + s.buffer.duration / s.rate, Math.max(end, t + 0.12) + 1.2))
-      }
-      if (played) return
+      const releaseStart = Math.max(end, t + 0.12)
+      if (pitchedChord(ctx, out, t, freqs, vel, { group: 'piano', gainMul: 1.25, filterBase: 1800, filterVel: 9000, releaseStart, releaseTc: 0.18, tail: 1.2 })) return
       // Sin muestras: piano FM.
       return chord(ctx, out, noiseBuf, t, freqs, dur, vel, 'piano', cutoff, resonance)
+    }
+    case 'vibes': {
+      // Vibráfono real (CC0): trémolo suave ~5 Hz y cola larga; respaldo FM.
+      const releaseStart = Math.max(end, t + 0.35)
+      if (pitchedChord(ctx, out, t, freqs, vel, { group: 'vibes', gainMul: 1.15, filterBase: 2200, filterVel: 6500, releaseStart, releaseTc: 0.55, tail: 2.2, tremolo: true })) return
+      return fmMalletChord(ctx, out, t, freqs, dur, vel, true)
+    }
+    case 'marimba': {
+      // Marimba real (CC0): corta y seca; respaldo FM percusivo.
+      const releaseStart = Math.max(t + 0.08, Math.min(end, t + 0.24))
+      if (pitchedChord(ctx, out, t, freqs, vel, { group: 'marimba', gainMul: 1.25, filterBase: 2200, filterVel: 5500, releaseStart, releaseTc: 0.08, tail: 0.45 })) return
+      return fmMalletChord(ctx, out, t, freqs, dur, vel, false)
     }
     case 'piano': {
       // Piano house estilo M1: FM brillante con caída rápida.
